@@ -1,6 +1,5 @@
 package com.summy.enchantment;
 
-import com.summy.enchantment.combat.CombatFormulas;
 import com.summy.enchantment.combat.EnchantmentEffects;
 import com.summy.enchantment.command.SummyEnchantmentCommand;
 import com.summy.enchantment.compat.ExternalEnchantmentCompat;
@@ -13,10 +12,8 @@ import com.summy.enchantment.registry.ModEnchantments;
 import com.summy.enchantment.registry.ModItemGroups;
 import com.summy.enchantment.registry.ModStatusEffects;
 import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.minecraft.entity.LivingEntity;
 import net.minecraft.util.Identifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,14 +57,6 @@ public class SummyEnchantment implements ModInitializer {
 		ConfigSync.registerServerReceivers();
 		// 服务器停止时清空近战粒子的待喷发队列
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> MeleeParticles.clearBursts());
-
-		// 旧存档 / 旧药水可能已经带有原版力量，实体加载时替换成自定义力量，
-		// 否则原版的 +3/级属性修饰符会和新的乘算倍率叠加。
-		ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
-			if (entity instanceof LivingEntity livingEntity) {
-				CombatFormulas.replaceVanillaStrength(livingEntity);
-			}
-		});
 
 		ExternalEnchantmentCompat.logCompatibilityPolicies();
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();

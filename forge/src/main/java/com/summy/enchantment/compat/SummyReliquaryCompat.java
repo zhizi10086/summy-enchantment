@@ -3,6 +3,7 @@ package com.summy.enchantment.compat;
 import com.summy.enchantment.SummyEnchantment;
 import com.summy.enchantment.combat.CombatFormulas;
 import com.summy.enchantment.combat.EnchantmentEffects;
+import com.summy.enchantment.combat.ExtraHit;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.enchantment.SimpleEnchantment;
 import com.summy.enchantment.network.ParticlePreferences;
@@ -102,7 +103,8 @@ public final class SummyReliquaryCompat {
 			// require = 0 时"注入没命中"是静默的，这条日志是唯一的实机判据
 			SummyEnchantment.LOGGER.info("[SE] Summy Reliquary 近战兼容已生效：本次命中按近战管线结算");
 		}
-		boolean targetGone = target instanceof LivingEntity living && (living.isDeadOrDying()
+		LivingEntity living = ExtraHit.livingTarget(target);
+		boolean targetGone = living != null && (living.isDeadOrDying()
 				|| living.getHealth() <= 0.0F);
 
 		float primaryMagic = 0.0F;
@@ -129,10 +131,7 @@ public final class SummyReliquaryCompat {
 				surprise = EnchantmentEffects.rollSurpriseRoll(attacker, weapon);
 				if (surprise.hit()) {
 					// 与近战管线保持一致：先清无敌帧，再用同一个伤害源与金额补一次
-					if (target instanceof LivingEntity livingTarget) {
-						livingTarget.invulnerableTime = 0;
-					}
-					if (target.hurt(source, amount)) {
+					if (ExtraHit.land(target, source, amount)) {
 						surpriseLanded = true;
 						MeleeParticles.spawnSurprise(attacker, target);
 						surpriseMagic = EnchantmentEffects.applySpellbladeReport(attacker, weapon, target, amount);

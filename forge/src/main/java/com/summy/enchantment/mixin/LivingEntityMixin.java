@@ -1,18 +1,28 @@
 package com.summy.enchantment.mixin;
 
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.effect.MobEffects;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.summy.enchantment.SummyEnchantment;
-import com.summy.enchantment.combat.CombatFormulas;
+import com.summy.enchantment.combat.ExtraHit;
+import com.summy.enchantment.config.SummyEnchantmentConfig;
+import com.summy.enchantment.effect.StrengthRework;
 import com.summy.enchantment.combat.EnchantmentEffects;
 import com.summy.enchantment.compat.ExternalEnchantmentCompat;
-import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.item.ItemStack;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -20,19 +30,58 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * 原版力量来源重定向。
- *
- * <p>Fabric API 0.92.7 没有可用的"效果添加"事件（不存在 ServerMobEffectEvents），
- * 但原版所有力量来源最终都汇聚到这两个方法：
- * <ul>
- *     <li>addStatusEffect(MobEffectInstance, Entity)：药水、信标、谜之炖菜、/effect 命令；</li>
- *     <li>setStatusEffect(MobEffectInstance, Entity)（原版 forceAddEffect）：强制覆盖式添加。</li>
- * </ul>
- * 因此只改写"即将被放进实体身上的实例"，不替换任何原版逻辑。
- */
+/** 维护生物的 SE 战斗结算与旧力量效果迁移。 */
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
+	@Shadow
+	private boolean effectsDirty;
+	@Inject(method = "hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z", at = @At("HEAD"))
+	private void summyEnchantment$claimDragonHit(DamageSource source, float amount,
+			CallbackInfoReturnable<Boolean> cir, @Share("seDragonHit") LocalRef<ExtraHit.DragonHit> hit) {
+		hit.set(ExtraHit.claimParent((LivingEntity) (Object) this, source));
+	}
+
+	// 只改变本次伤害分支的判断值，实体原有的冷却和上一击记录留给后续普通攻击。
+	@WrapOperation(method = "hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z", at = @At(value = "FIELD",
+			target = "Lnet/minecraft/world/entity/LivingEntity;invulnerableTime:I", opcode = Opcodes.GETFIELD))
+	private int summyEnchantment$ignoreDragonCooldown(LivingEntity entity, Operation<Integer> original,
+			@Share("seDragonHit") LocalRef<ExtraHit.DragonHit> hit) {
+		ExtraHit.DragonHit dragonHit = hit.get();
+		return dragonHit != null && dragonHit.bypassesCooldown() ? 0 : original.call(entity);
+	}
+
+	@WrapOperation(method = "hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z", at = @At(value = "FIELD",
+			target = "Lnet/minecraft/world/entity/LivingEntity;invulnerableTime:I", opcode = Opcodes.PUTFIELD))
+	private void summyEnchantment$preserveDragonCooldown(LivingEntity entity, int cooldown, Operation<Void> original,
+			@Share("seDragonHit") LocalRef<ExtraHit.DragonHit> hit) {
+		ExtraHit.DragonHit dragonHit = hit.get();
+		if (dragonHit == null || !dragonHit.bypassesCooldown()) {
+			original.call(entity, cooldown);
+		}
+	}
+
+	@WrapOperation(method = "hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z", at = @At(value = "FIELD",
+			target = "Lnet/minecraft/world/entity/LivingEntity;lastHurt:F", opcode = Opcodes.PUTFIELD))
+	private void summyEnchantment$preserveDragonLastDamage(LivingEntity entity, float amount, Operation<Void> original,
+			@Share("seDragonHit") LocalRef<ExtraHit.DragonHit> hit) {
+		ExtraHit.DragonHit dragonHit = hit.get();
+		if (dragonHit == null || !dragonHit.bypassesCooldown()) {
+			original.call(entity, amount);
+		}
+	}
+
+	@WrapOperation(method = "hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/entity/LivingEntity;actuallyHurt(Lnet/minecraft/world/damagesource/DamageSource;F)V"))
+	private void summyEnchantment$measureDragonDamage(LivingEntity entity, DamageSource source, float amount,
+			Operation<Void> original, @Share("seDragonHit") LocalRef<ExtraHit.DragonHit> hit) {
+		ExtraHit.DragonHit extra = hit.get();
+		if (extra == null) {
+			original.call(entity, source, amount);
+		} else {
+			extra.measureDamage(() -> original.call(entity, source, amount));
+		}
+	}
+
 	/** 死者之心的治疗缩放标记：避免"取消后重新回血"再次被缩放 */
 	@Unique
 	private boolean summyEnchantment$healRescaled;
@@ -91,8 +140,8 @@ public abstract class LivingEntityMixin {
 			at = @At("HEAD"),
 			argsOnly = true
 	)
-	private MobEffectInstance summyEnchantment$redirectStrengthOnAdd(MobEffectInstance instance) {
-		return CombatFormulas.redirectVanillaStrength((LivingEntity) (Object) this, instance);
+	private MobEffectInstance summyEnchantment$convertLegacyStrengthOnAdd(MobEffectInstance instance) {
+		return StrengthRework.convertLegacy(instance);
 	}
 
 	@ModifyVariable(
@@ -100,8 +149,31 @@ public abstract class LivingEntityMixin {
 			at = @At("HEAD"),
 			argsOnly = true
 	)
-	private MobEffectInstance summyEnchantment$redirectStrengthOnSet(MobEffectInstance instance) {
-		return CombatFormulas.redirectVanillaStrength((LivingEntity) (Object) this, instance);
+	private MobEffectInstance summyEnchantment$convertLegacyStrengthOnSet(MobEffectInstance instance) {
+		return StrengthRework.convertLegacy(instance);
+	}
+
+	@Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
+	private void summyEnchantment$readStrength(CompoundTag tag, CallbackInfo ci) {
+		LivingEntity self = (LivingEntity) (Object) this;
+		if (!self.level().isClientSide && StrengthRework.onVanillaRead(self)) {
+			this.effectsDirty = true;
+		}
+	}
+
+	@Inject(method = "onEffectAdded", at = @At("TAIL"))
+	private void summyEnchantment$applyStrengthModifierRule(MobEffectInstance effect, Entity source, CallbackInfo ci) {
+		if (effect.getEffect() == MobEffects.DAMAGE_BOOST) {
+			StrengthRework.syncAttackModifier((LivingEntity) (Object) this);
+		}
+	}
+
+	@Inject(method = "onEffectUpdated", at = @At("TAIL"))
+	private void summyEnchantment$updateStrengthModifierRule(MobEffectInstance effect, boolean reapply,
+			Entity source, CallbackInfo ci) {
+		if (effect.getEffect() == MobEffects.DAMAGE_BOOST) {
+			StrengthRework.syncAttackModifier((LivingEntity) (Object) this);
+		}
 	}
 
 	/** 死神祝福：受到伤害倍率（与其它受伤增减同乘区） */
@@ -266,7 +338,7 @@ public abstract class LivingEntityMixin {
 		if (self.level().isClientSide) {
 			return;
 		}
-		CombatFormulas.restoreVanillaStrengthForMob(self);
+		StrengthRework.syncAttackModifier(self);
 		EnchantmentEffects.updateEquipmentAttributes(self);
 		EnchantmentEffects.applyCalamity(self);
 		// 生命护盾：数值存在属性里，所以每 tick 的维护改由这里驱动（内部有快速早退）

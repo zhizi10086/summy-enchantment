@@ -5,14 +5,15 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.summy.enchantment.combat.CombatFormulas;
 import com.summy.enchantment.combat.ElectricArc;
 import com.summy.enchantment.combat.EnchantmentEffects;
+import com.summy.enchantment.combat.ExtraHit;
 import com.summy.enchantment.combat.HungerOwner;
 import com.summy.enchantment.compat.SummyReliquaryCompat;
 import com.summy.enchantment.particle.MeleeParticles;
 import com.summy.enchantment.registry.ModAttributes;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.entity.MobType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.damagesource.DamageSource;
@@ -224,30 +225,34 @@ public abstract class PlayerEntityMixin {
 		// 并按充能进度穿透护甲（只削护甲层，保护/抗性/吸收照常）
 		boolean pierced = mainHit && bladeBonus > 0.0F;
 		float pierceRatio = pierced ? EnchantmentEffects.hiddenBladeChargeProgress(self) : 0.0F;
+		ExtraHit.DragonHit dragonHit = ExtraHit.forDragonPart(target, source, false);
 		boolean hit;
 		if (pierceRatio > 0.0F) {
 			EnchantmentEffects.pushHiddenBladePierce(pierceRatio);
 			try {
-				hit = original.call(target, source, finalAmount);
+				hit = dragonHit == null ? original.call(target, source, finalAmount)
+						: dragonHit.run(() -> original.call(target, source, finalAmount));
 			} finally {
 				EnchantmentEffects.popHiddenBladePierce();
 			}
 		} else {
-			hit = original.call(target, source, finalAmount);
+			hit = dragonHit == null ? original.call(target, source, finalAmount)
+					: dragonHit.run(() -> original.call(target, source, finalAmount));
 		}
-		if (hit) {
+		boolean landed = dragonHit == null ? hit : dragonHit.landed();
+		if (landed) {
 			// 记下"这一刀伤害过的实体"：电刀会排除它们（主命中 + dev 环境下被合流过来的横扫）
 			this.summyEnchantment$swingHitIds.add(target.getId());
 		}
 		// 电刀的主命中信息先记下来，等 attack 结束（横扫也结算完）再启动链式弹射
-		if (mainHit && hit) {
+		if (mainHit && landed) {
 			this.summyEnchantment$mainHitLanded = true;
 			this.summyEnchantment$mainHitAmount = finalAmount;
 		}
 		// 命中后效果统一走 SummyReliquaryCompat.settleHit：与 SR 兼容路径共用同一套口径与同一份诊断日志。
 		// （魔剑/嗜血恒定；主命中粒子与斩杀只在"主命中"；出其不意两条路径都掷）
 		SummyReliquaryCompat.settleHit("melee", self, self.getMainHandItem(), target, source,
-				amount, finalAmount, hit, true, true, target == this.summyEnchantment$attackTarget);
+				amount, finalAmount, landed, true, true, target == this.summyEnchantment$attackTarget);
 		return hit;
 	}
 
