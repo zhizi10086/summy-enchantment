@@ -31,16 +31,22 @@ import net.minecraft.entity.attribute.AttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.EntityAttributeModifier;
+import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.boss.dragon.EnderDragonPart;
+import net.minecraft.entity.boss.dragon.phase.PhaseType;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.ZombieEntity;
 import net.minecraft.entity.passive.WolfEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.projectile.ArrowEntity;
 import net.minecraft.entity.projectile.PersistentProjectileEntity;
+import net.minecraft.entity.projectile.TridentEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.registry.Registry;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
@@ -51,6 +57,7 @@ import net.minecraft.screen.AnvilScreenHandler;
 import net.minecraft.scoreboard.Scoreboard;
 import net.minecraft.scoreboard.Team;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
@@ -97,6 +104,7 @@ public final class EnchantmentFabricDevCheck {
 	private static ZombieEntity mobStrengthVictim;
 	private static boolean mobStrengthOldRework;
 	private static boolean mobStrengthOldApply;
+	private static double mobStrengthBaseAttack;
 
 	private EnchantmentFabricDevCheck() {
 	}
@@ -153,6 +161,7 @@ public final class EnchantmentFabricDevCheck {
 					case 21 -> checkFabricPlayerAttributeMerge(player);
 					case 22 -> checkAutoSmeltPipeline(player);
 					case 24 -> checkExtraArrowFailureIsNotRetried(player);
+					case 25 -> checkDragonParts(player);
 					case 26 -> checkRevengeWindowCleanup(player);
 					case 61 -> checkMixedAbsorptionPool(player);
 					case 40 -> checkCoreRules(player);
@@ -181,6 +190,7 @@ public final class EnchantmentFabricDevCheck {
 				case 21 -> checkFabricPlayerAttributeMerge(player);
 				case 22 -> checkAutoSmeltPipeline(player);
 				case 24 -> checkExtraArrowFailureIsNotRetried(player);
+				case 25 -> checkDragonParts(player);
 				case 26 -> checkRevengeWindowCleanup(player);
 				case 61 -> checkMixedAbsorptionPool(player);
 				case 40 -> checkMajruszOutgoing(player);
@@ -221,6 +231,24 @@ public final class EnchantmentFabricDevCheck {
 			return;
 		}
 		idleTicks = 0;
+		if (clientTick == 0) {
+			var config = SummyEnchantmentConfig.get();
+			boolean enabled = config.enableStrengthRework;
+			try {
+				var sprites = MinecraftClient.getInstance().getStatusEffectSpriteManager();
+				config.enableStrengthRework = true;
+				var plus = sprites.getSprite(StatusEffects.STRENGTH).getContents().getId();
+				config.enableStrengthRework = false;
+				var vanilla = sprites.getSprite(StatusEffects.STRENGTH).getContents().getId();
+				check("客户端力量图标随开关切换",
+						plus.toString().equals("summy_enchantment:strength")
+								&& vanilla.toString().equals("minecraft:strength"),
+						"plus=" + plus + " vanilla=" + vanilla);
+			} finally {
+				config.enableStrengthRework = enabled;
+			}
+		}
+
 		clientTick++;
 		if (finished && clientTick > 20) {
 			client.stop();
@@ -366,6 +394,87 @@ public final class EnchantmentFabricDevCheck {
 				.forEach(ExperienceOrbEntity::discard);
 	}
 
+	private static void checkDragonParts(ServerPlayerEntity player) {
+		ServerWorld world = player.getServerWorld();
+		EnderDragonEntity dragon = EntityType.ENDER_DRAGON.create(world);
+		if (dragon == null) {
+			throw new IllegalStateException("无法创建末影龙回归测试实体");
+		}
+		var config = SummyEnchantmentConfig.get();
+		float oldChance = config.surpriseChancePerLevel;
+		try {
+			dragon.getPhaseManager().setPhase(PhaseType.SITTING_SCANNING);
+			var source = world.getDamageSources().playerAttack(player);
+			dragon.head.damage(source, 12.0F);
+			int cooldown = dragon.timeUntilRegen;
+			float before = dragon.getHealth();
+			ItemStack spellblade = enchanted(Items.IRON_SWORD, ModEnchantments.SPELLBLADE, 1);
+			float magic = EnchantmentEffects.applySpellbladeReport(player, spellblade, dragon.head, 12.0F);
+			check("末影龙头部魔剑在受伤冷却内实扣",
+					cooldown > 10 && magic > 0.0F && Math.abs(before - dragon.getHealth() - magic) < 0.001F,
+					"damage=" + (before - dragon.getHealth()) + " report=" + magic + " cooldown=" + cooldown);
+
+			before = dragon.getHealth();
+			dragon.head.damage(source, 6.0F);
+			check("末影龙普通后续伤害保留冷却及上一击门槛",
+					dragon.getHealth() == before && dragon.timeUntilRegen == cooldown,
+					"damage=" + (before - dragon.getHealth()) + " cooldown=" + dragon.timeUntilRegen);
+
+			config.surpriseChancePerLevel = 1.0F;
+			ItemStack surprise = enchanted(Items.IRON_SWORD, ModEnchantments.SURPRISE, 1);
+			EnderDragonPart neck = java.util.Arrays.stream(dragon.getBodyParts())
+					.filter(part -> part.name.equals("neck")).findFirst().orElseThrow();
+			MeleeSettlement.settleHit("melee", player, surprise, neck, source,
+					8.0F, 8.0F, true, true, true, true);
+			check("末影龙近战出其不意保留颈部倍率",
+					Math.abs(before - dragon.getHealth() - 3.0F) < 0.001F,
+					"damage=" + (before - dragon.getHealth()));
+
+			dragon.getPhaseManager().setPhase(PhaseType.HOVER);
+			dragon.timeUntilRegen = 0;
+			ItemStack tridentItem = enchanted(Items.TRIDENT, ModEnchantments.SURPRISE, 1);
+			TridentEntity trident = new TridentEntity(world, player, tridentItem) {
+				{ onEntityHit(new EntityHitResult(dragon.head)); }
+			};
+			trident.discard();
+			check("末影龙投掷三叉戟出其不意实扣两段",
+					Math.abs(before - dragon.getHealth() - 3.0F - 16.0F) < 0.001F,
+					"trident_damage=" + (before - dragon.getHealth() - 3.0F));
+
+			before = dragon.getHealth();
+			hitDragonWithExtraArrow(world, player, dragon.head);
+			check("末影龙额外箭在受伤冷却内实扣",
+					Math.abs(before - dragon.getHealth() - 2.0F) < 0.001F,
+					"damage=" + (before - dragon.getHealth()));
+
+			dragon.getPhaseManager().setPhase(PhaseType.SITTING_SCANNING);
+			before = dragon.getHealth();
+			hitDragonWithExtraArrow(world, player, dragon.head);
+			check("末影龙停栖仍免疫额外箭", dragon.getHealth() == before,
+					"damage=" + (before - dragon.getHealth()));
+
+			dragon.getPhaseManager().setPhase(PhaseType.DYING);
+			magic = EnchantmentEffects.applySpellbladeReport(player, spellblade, dragon.head, 12.0F);
+			check("末影龙免疫阶段的魔剑报告为零", magic == 0.0F && dragon.getHealth() == before,
+					"damage=" + (before - dragon.getHealth()) + " report=" + magic);
+		} finally {
+			config.surpriseChancePerLevel = oldChance;
+			dragon.discard();
+		}
+	}
+
+	private static void hitDragonWithExtraArrow(ServerWorld world, ServerPlayerEntity player, EnderDragonPart part) {
+		ArrowEntity arrow = new ArrowEntity(EntityType.ARROW, world) {
+			{
+				setOwner(player);
+				setVelocity(1.0D, 0.0D, 0.0D);
+				EnchantmentEffects.markExtraHitArrow(this);
+				onEntityHit(new EntityHitResult(part));
+			}
+		};
+		arrow.discard();
+	}
+
 	private static void checkExtraArrowFailureIsNotRetried(ServerPlayerEntity player) {
 		ServerWorld world = player.getServerWorld();
 		BlockPos pos = player.getBlockPos().add(0, 18, 0);
@@ -467,9 +576,9 @@ public final class EnchantmentFabricDevCheck {
 		player.clearStatusEffects();
 		player.addStatusEffect(new StatusEffectInstance(
 				StatusEffects.STRENGTH, 200, 0, false, false, false));
-		check("原版力量重定向为自定义力量",
-				player.getStatusEffect(ModStatusEffects.STRENGTH) != null
-						&& player.getStatusEffect(StatusEffects.STRENGTH) == null,
+		check("力量 Plus 保留原版效果 ID",
+				player.getStatusEffect(ModStatusEffects.STRENGTH) == null
+						&& player.getStatusEffect(StatusEffects.STRENGTH) != null,
 				"custom=" + (player.getStatusEffect(ModStatusEffects.STRENGTH) != null)
 						+ " vanilla=" + (player.getStatusEffect(StatusEffects.STRENGTH) != null));
 		check("力量Plus I 倍率", Math.abs(CombatFormulas.strengthMultiplier(player) - 1.5F) < 0.001F,
@@ -656,6 +765,7 @@ public final class EnchantmentFabricDevCheck {
 		mobStrengthOldApply = config.applyStrengthToMobs;
 		ZombieEntity zombie = spawnTarget(player, 100.0F, 100.0F);
 		mobStrengthVictim = zombie;
+		mobStrengthBaseAttack = zombie.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE);
 		try {
 			config.enableStrengthRework = true;
 			config.applyStrengthToMobs = false;
@@ -673,11 +783,39 @@ public final class EnchantmentFabricDevCheck {
 			config.applyStrengthToMobs = true;
 			zombie.clearStatusEffects();
 			zombie.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, 200, 1));
-			check("开启生物力量后重定向为自定义力量",
-					zombie.getStatusEffect(StatusEffects.STRENGTH) == null
-							&& zombie.getStatusEffect(ModStatusEffects.STRENGTH) != null,
+			check("开启生物力量后仍可查询原版力量",
+					zombie.getStatusEffect(StatusEffects.STRENGTH) != null
+							&& zombie.getStatusEffect(ModStatusEffects.STRENGTH) == null,
 					"vanilla=" + (zombie.getStatusEffect(StatusEffects.STRENGTH) != null)
 							+ " custom=" + (zombie.getStatusEffect(ModStatusEffects.STRENGTH) != null));
+
+			check("开启力量 Plus 只保留乘区",
+					Math.abs(zombie.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE) - mobStrengthBaseAttack) < 0.001
+							&& CombatFormulas.strengthMultiplier(zombie) > 1.0F,
+					"attribute=" + zombie.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE)
+							+ " multiplier=" + CombatFormulas.strengthMultiplier(zombie));
+
+			zombie.clearStatusEffects();
+			zombie.addStatusEffect(new StatusEffectInstance(ModStatusEffects.STRENGTH, 200, 1, true, false, false));
+			var converted = zombie.getStatusEffect(StatusEffects.STRENGTH);
+			check("旧力量 ID 施加后保留等级、时长与显示标记",
+					converted != null && converted.getAmplifier() == 1 && converted.getDuration() == 200
+							&& converted.isAmbient() && !converted.shouldShowParticles() && !converted.shouldShowIcon(),
+					"effect=" + converted);
+
+			// 直接准备上一版本会写入的效果数据，再走原版存取档入口。
+			zombie.getActiveStatusEffects().clear();
+			zombie.getActiveStatusEffects().put(ModStatusEffects.STRENGTH,
+					new StatusEffectInstance(ModStatusEffects.STRENGTH, 90, 2, true, true, false));
+			NbtCompound saved = new NbtCompound();
+			zombie.writeCustomDataToNbt(saved);
+			zombie.getActiveStatusEffects().clear();
+			zombie.readCustomDataFromNbt(saved);
+			var restored = zombie.getStatusEffect(StatusEffects.STRENGTH);
+			check("旧存档力量重载后迁移为原版效果",
+					restored != null && restored.getAmplifier() == 2 && restored.getDuration() == 90
+							&& !restored.shouldShowIcon() && zombie.getStatusEffect(ModStatusEffects.STRENGTH) == null,
+					"effect=" + restored);
 
 			config.applyStrengthToMobs = false;
 		} catch (Throwable throwable) {
@@ -693,7 +831,7 @@ public final class EnchantmentFabricDevCheck {
 		var config = com.summy.enchantment.config.SummyEnchantmentConfig.get();
 		ZombieEntity zombie = mobStrengthVictim;
 		try {
-			check("关闭开关后自定义力量由维护 tick 自动还原",
+			check("关闭开关后原版效果仍可查询",
 					zombie != null
 							&& zombie.getStatusEffect(StatusEffects.STRENGTH) != null
 							&& zombie.getStatusEffect(ModStatusEffects.STRENGTH) == null,
@@ -701,6 +839,12 @@ public final class EnchantmentFabricDevCheck {
 							: "vanilla=" + (zombie.getStatusEffect(StatusEffects.STRENGTH) != null)
 									+ " custom="
 									+ (zombie.getStatusEffect(ModStatusEffects.STRENGTH) != null));
+			check("关闭生物参与后恢复原版加算",
+					zombie != null && Math.abs(zombie.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE)
+							- mobStrengthBaseAttack - 9.0) < 0.001
+							&& CombatFormulas.strengthMultiplier(zombie) == 1.0F,
+					zombie == null ? "victim=null" : "attribute=" + zombie.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE));
+
 		} finally {
 			config.enableStrengthRework = mobStrengthOldRework;
 			config.applyStrengthToMobs = mobStrengthOldApply;

@@ -11,6 +11,7 @@
     "BlockMixin",
     "BowItemMixin",
     "CrossbowItemMixin",
+    "EnderDragonHitMixin",
     "EnchantmentMixin",
     "EnchantmentHelperMixin",
     "ExperienceOrbEntityMixin",
@@ -23,6 +24,7 @@
     "PlayerEntityMixin",
     "ProjectileWeaponItemMixin",
     "ServerPlayerEntityMixin",
+    "StrengthEffectInstanceAccessor",
     "TridentItemMixin",
     "TridentEntityMixin"
   ],
@@ -32,7 +34,8 @@
     "ArrowEntityParticleClientMixin",
     "ClientPlayerEntityMixin",
     "HeldItemRendererMixin",
-    "SpectralArrowEntityParticleClientMixin"
+    "SpectralArrowEntityParticleClientMixin",
+    "StrengthIconMixin"
   ],
   "injectors": {
     "defaultRequire": 1

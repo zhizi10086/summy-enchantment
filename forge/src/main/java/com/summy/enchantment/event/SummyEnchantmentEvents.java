@@ -1,6 +1,5 @@
 package com.summy.enchantment.event;
 
-import com.summy.enchantment.combat.CombatFormulas;
 import com.summy.enchantment.combat.ArrowTraits;
 import com.summy.enchantment.combat.ElectricArc;
 import com.summy.enchantment.combat.EnchantmentEffects;
@@ -16,7 +15,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
@@ -43,7 +41,6 @@ public final class SummyEnchantmentEvents {
 		NeoForge.EVENT_BUS.addListener(SummyEnchantmentEvents::onPlayerClone);
 		NeoForge.EVENT_BUS.addListener(SummyEnchantmentEvents::onPlayerLoggedIn);
 		NeoForge.EVENT_BUS.addListener(SummyEnchantmentEvents::onPlayerLoggedOut);
-		NeoForge.EVENT_BUS.addListener(SummyEnchantmentEvents::onEntityJoinLevel);
 		NeoForge.EVENT_BUS.addListener(SummyEnchantmentEvents::onServerTick);
 		NeoForge.EVENT_BUS.addListener(SummyEnchantmentEvents::onServerStopped);
 	}
@@ -109,13 +106,6 @@ public final class SummyEnchantmentEvents {
 			ArrowTraits.clearPlayer(player);
 			// 藏剑：断线同样清空
 			EnchantmentEffects.clearHiddenBlade(player.getUUID());
-		}
-	}
-
-	/** 旧存档 / 旧药水可能已经带有原版力量，实体加载时替换成自定义力量 */
-	private static void onEntityJoinLevel(EntityJoinLevelEvent event) {
-		if (!event.getLevel().isClientSide() && event.getEntity() instanceof LivingEntity living) {
-			CombatFormulas.replaceVanillaStrength(living);
 		}
 	}
 

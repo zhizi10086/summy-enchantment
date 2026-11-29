@@ -2,6 +2,7 @@ package com.summy.enchantment.mixin;
 
 import com.summy.enchantment.combat.EnchantmentEffects;
 import com.summy.enchantment.combat.ArrowTraits;
+import com.summy.enchantment.combat.ExtraHit;
 import com.summy.enchantment.compat.SummyEnchantmentScriptHooks;
 import com.summy.enchantment.config.ArrowParticleStyle;
 import com.summy.enchantment.network.ParticlePreferences;
@@ -223,7 +224,10 @@ public abstract class PersistentProjectileEntityMixin implements ArrowParticleCa
 		// 死亡之眼（1.3.7）：命中时先用"当前层数"放大本次伤害（穿透一箭多目标时每个目标各结算一次）
 		float deathEyeMultiplier = ArrowTraits.deathEyeMultiplier(self);
 		float adjusted = amount * deathEyeMultiplier;
-		boolean hit = original.call(target, source, adjusted);
+		boolean extraHit = EnchantmentEffects.isExtraHitArrow(self);
+		ExtraHit.DragonHit dragonHit = ExtraHit.forDragonPart(target, source, extraHit);
+		boolean hit = dragonHit == null ? original.call(target, source, adjusted)
+				: dragonHit.run(() -> original.call(target, source, adjusted));
 		if (hit && target instanceof LivingEntity) {
 			// 命中生物后才加层（先算伤害再加层），并清掉连续落空计数
 			ArrowTraits.recordHit(self, target);
@@ -232,7 +236,7 @@ public abstract class PersistentProjectileEntityMixin implements ArrowParticleCa
 			LivingEntity attacker = source.getEntity() instanceof LivingEntity living ? living : null;
 			SummyEnchantmentScriptHooks.fireProjectileSettled(
 					"arrow", attacker, target, self, ItemStack.EMPTY, source, amount, adjusted,
-					hit, EnchantmentEffects.isExtraHitArrow(self), deathEyeMultiplier,
+					dragonHit == null ? hit : dragonHit.landed(), extraHit, deathEyeMultiplier,
 					0.0F, 0.0F, false);
 		}
 		return hit;

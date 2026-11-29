@@ -1,6 +1,7 @@
 package com.summy.enchantment.mixin;
 
 import com.summy.enchantment.combat.EnchantmentEffects;
+import com.summy.enchantment.combat.ExtraHit;
 import com.summy.enchantment.combat.PhantomTrident;
 import com.summy.enchantment.compat.SummyEnchantmentScriptHooks;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -99,7 +100,10 @@ public abstract class TridentEntityMixin implements PhantomTrident {
 	)
 	private boolean summyEnchantment$applyThrownEnchantments(Entity target, DamageSource source, float amount,
 			Operation<Boolean> original) {
-		boolean hit = original.call(target, source, amount);
+		ExtraHit.DragonHit dragonHit = ExtraHit.forDragonPart(target, source, false);
+		boolean hit = dragonHit == null ? original.call(target, source, amount)
+				: dragonHit.run(() -> original.call(target, source, amount));
+		boolean landed = dragonHit == null ? hit : dragonHit.landed();
 		TridentEntity self = (TridentEntity) (Object) this;
 		ItemStack tridentStack = self.getWeaponStack();
 		Entity owner = self.getOwner();
@@ -107,7 +111,7 @@ public abstract class TridentEntityMixin implements PhantomTrident {
 			float dealt = Math.max(amount, 0.0F);
 			float magic = 0.0F;
 			float healed = 0.0F;
-			if (hit) {
+			if (landed) {
 				magic = EnchantmentEffects.applySpellbladeReport(livingOwner, tridentStack, target, dealt);
 				healed = EnchantmentEffects.applyLifestealReport(livingOwner, tridentStack, dealt);
 				if (!self.getWorld().isClient) {
@@ -119,10 +123,7 @@ public abstract class TridentEntityMixin implements PhantomTrident {
 				EnchantmentEffects.tryExecute(livingOwner, target, tridentStack);
 				// 出其不意：投掷三叉戟同样可以让这次攻击再结算一次
 				if (EnchantmentEffects.rollSurprise(livingOwner, tridentStack)) {
-					if (target instanceof LivingEntity livingTarget) {
-						livingTarget.timeUntilRegen = 0;
-					}
-					if (target.damage(source, amount)) {
+					if (ExtraHit.land(target, source, amount)) {
 						float surpriseMagic = EnchantmentEffects.applySpellbladeReport(
 								livingOwner, tridentStack, target, dealt);
 						float surpriseHealed = EnchantmentEffects.applyLifestealReport(

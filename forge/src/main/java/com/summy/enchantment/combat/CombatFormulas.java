@@ -1,12 +1,11 @@
 package com.summy.enchantment.combat;
 
 import com.summy.enchantment.config.SummyEnchantmentConfig;
-import com.summy.enchantment.registry.ModStatusEffects;
+import com.summy.enchantment.effect.StrengthRework;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Player;
-import org.jetbrains.annotations.Nullable;
 
 /**
  * 伤害相关的共用计算。
@@ -18,13 +17,12 @@ public final class CombatFormulas {
 	private CombatFormulas() {
 	}
 
-	/** 力量倍率；没有自定义力量时返回 1.0 */
+	/** 力量倍率；不参与重做或没有力量效果时返回 1.0 */
 	public static float strengthMultiplier(LivingEntity entity) {
-		if (!SummyEnchantmentConfig.get().enableStrengthRework) {
-			// 总开关关闭：力量重做整体失效（此时原版力量来源也不会被重定向，走回原版加算）
+		if (!StrengthRework.appliesTo(entity)) {
 			return 1.0F;
 		}
-		MobEffectInstance effect = entity.getEffect(ModStatusEffects.STRENGTH);
+		MobEffectInstance effect = entity.getEffect(MobEffects.DAMAGE_BOOST);
 		if (effect == null) {
 			return 1.0F;
 		}
@@ -57,92 +55,5 @@ public final class CombatFormulas {
 			return 1.0F;
 		}
 		return isCriticalHit(player, attackCharge) ? 1.5F : 1.0F;
-	}
-
-	/**
-	 * 把即将被添加的原版力量实例改写成自定义力量实例。
-	 *
-	 * <p>药水、信标、谜之炖菜、/effect 命令最终都会走
-	 * {@code LivingEntity.addEffect(...)} 或 {@code setStatusEffect(...)}，
-	 * 所以在这里改写即可覆盖所有原版来源，且不需要动原版核心逻辑。
-	 */
-	@Nullable
-	public static MobEffectInstance redirectVanillaStrength(LivingEntity entity,
-			@Nullable MobEffectInstance instance) {
-		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (!config.enableStrengthRework) {
-			// 总开关关闭：原版力量照原样添加，不重定向
-			return instance;
-		}
-		if (!(entity instanceof Player) && !config.applyStrengthToMobs) {
-			// 生物不参与重做：必须保留原版力量的属性修饰符。
-			return instance;
-		}
-		if (instance == null || instance.getEffect() != MobEffects.DAMAGE_BOOST) {
-			return instance;
-		}
-		if (ModStatusEffects.STRENGTH == null) {
-			return instance;
-		}
-		// 保留时长 / 等级 / 环境效果 / 粒子 / 图标等全部标志
-		return new MobEffectInstance(
-				ModStatusEffects.STRENGTH,
-				instance.getDuration(),
-				instance.getAmplifier(),
-				instance.isAmbient(),
-				instance.isVisible(),
-				instance.showIcon()
-		);
-	}
-
-	/** 把存档里已经存在的原版力量替换成自定义力量（实体加载时调用） */
-	public static void replaceVanillaStrength(LivingEntity entity) {
-		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (!config.enableStrengthRework) {
-			return;
-		}
-		if (!(entity instanceof Player) && !config.applyStrengthToMobs) {
-			return;
-		}
-		if (ModStatusEffects.STRENGTH == null) {
-			return;
-		}
-		MobEffectInstance legacy = entity.getEffect(MobEffects.DAMAGE_BOOST);
-		if (legacy == null) {
-			return;
-		}
-		// 先移除原版效果（同时摘掉它的属性修饰符），再加自定义效果
-		entity.removeEffect(MobEffects.DAMAGE_BOOST);
-		entity.addEffect(new MobEffectInstance(
-				ModStatusEffects.STRENGTH,
-				legacy.getDuration(),
-				legacy.getAmplifier(),
-				legacy.isAmbient(),
-				legacy.isVisible(),
-				legacy.showIcon()
-		));
-	}
-
-	/** 生物力量开关关闭后，把已经存在的自定义力量还原为同参数的原版力量。 */
-	public static void restoreVanillaStrengthForMob(LivingEntity entity) {
-		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (entity.level().isClientSide || entity instanceof Player
-				|| !config.enableStrengthRework || config.applyStrengthToMobs
-				|| ModStatusEffects.STRENGTH == null) {
-			return;
-		}
-		MobEffectInstance custom = entity.getEffect(ModStatusEffects.STRENGTH);
-		if (custom == null) {
-			return;
-		}
-		entity.removeEffect(ModStatusEffects.STRENGTH);
-		entity.addEffect(new MobEffectInstance(
-				MobEffects.DAMAGE_BOOST,
-				custom.getDuration(),
-				custom.getAmplifier(),
-				custom.isAmbient(),
-				custom.isVisible(),
-				custom.showIcon()
-		));
 	}
 }

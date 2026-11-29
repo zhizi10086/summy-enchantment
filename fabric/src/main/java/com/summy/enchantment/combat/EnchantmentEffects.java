@@ -365,12 +365,7 @@ public final class EnchantmentEffects {
 			return 0.0F;
 		}
 		DamageSource source = attacker.getWorld().getDamageSources().indirectMagic(attacker, attacker);
-		// 同一 tick 内追加的伤害会被主伤害留下的受击冷却吞掉（只会按差值生效甚至完全忽略），
-		// 所以先把目标的冷却清零，保证附加魔法伤害真的落地。
-		if (target instanceof LivingEntity livingTarget) {
-			livingTarget.timeUntilRegen = 0;
-		}
-		return target.damage(source, magic) ? magic : 0.0F;
+		return ExtraHit.land(target, source, magic) ? magic : 0.0F;
 	}
 
 	/** 魔剑本次应当追加的魔法伤害（0 = 开关关闭 / 武器没该附魔 / 伤害为 0）；诊断日志也用它 */

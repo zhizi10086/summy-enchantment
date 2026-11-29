@@ -48,7 +48,8 @@ public final class MeleeSettlement {
 		if (attacker == null || target == null) {
 			return null;
 		}
-		boolean targetGone = target instanceof LivingEntity living && (living.isDeadOrDying()
+		LivingEntity living = ExtraHit.livingTarget(target);
+		boolean targetGone = living != null && (living.isDeadOrDying()
 				|| living.getHealth() <= 0.0F);
 
 		float primaryMagic = 0.0F;
@@ -75,10 +76,7 @@ public final class MeleeSettlement {
 				surprise = EnchantmentEffects.rollSurpriseRoll(attacker, weapon);
 				if (surprise.hit()) {
 					// 与近战管线保持一致：先清无敌帧，再用同一个伤害源与金额补一次
-					if (target instanceof LivingEntity livingTarget) {
-						livingTarget.invulnerableTime = 0;
-					}
-					if (target.hurt(source, amount)) {
+					if (ExtraHit.land(target, source, amount)) {
 						surpriseLanded = true;
 						MeleeParticles.spawnSurprise(attacker, target);
 						surpriseMagic = EnchantmentEffects.applySpellbladeReport(attacker, weapon, target, amount);
