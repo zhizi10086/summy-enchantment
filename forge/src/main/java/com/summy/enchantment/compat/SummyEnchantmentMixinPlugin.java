@@ -10,7 +10,7 @@ import java.util.Set;
 /**
  * SE 主 Mixin 配置插件。
  *
- * <p>只处理 Apotheosis 铁砧成本冲突；未安装 Apotheosis 时全部 Mixin 保持
+ * <p>处理 Apotheosis 铁砧成本冲突和 Clumps 经验拾取。未安装 Apotheosis 时铁砧 Mixin 保持
  * 原有 required 行为，不会因为兼容退让而降低目标校验强度。
  */
 public final class SummyEnchantmentMixinPlugin implements IMixinConfigPlugin {
@@ -49,5 +49,8 @@ public final class SummyEnchantmentMixinPlugin implements IMixinConfigPlugin {
 
 	@Override
 	public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+		if (mixinClassName.equals("com.summy.enchantment.mixin.ExperienceOrbEntityMixin")) {
+			ClumpsScholarCompat.patchPickup(targetClass);
+		}
 	}
 }
