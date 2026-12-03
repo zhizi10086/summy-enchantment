@@ -4,6 +4,7 @@ import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.combat.EnchantmentEffects;
 import com.summy.enchantment.combat.ArrowTraits;
 import com.summy.enchantment.network.ConfigSync;
+import com.summy.enchantment.network.CustomParticleSync;
 import com.summy.enchantment.registry.EnchantmentRef;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.api.EnvType;
@@ -64,6 +65,7 @@ public class SummyEnchantmentClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		CustomParticleEffects.initialize();
 		// 开发自检包只在 -Pdevcheck 时由反射加载，正式 jar 不含该包且不会触发类解析。
 		if (Boolean.getBoolean("summy_enchantment.devcheck")) {
 			try {
@@ -76,6 +78,7 @@ public class SummyEnchantmentClient implements ClientModInitializer {
 		}
 		// 本能释放：客户端也做同样的检测，保证拉弓动画与使用状态即时结束/重开
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			CustomParticleEffects.tick();
 			if (client.player != null) {
 				EnchantmentEffects.tickInstinctiveRelease(client.player);
 				// 进服后尽快上报粒子偏好；通道还没就绪就下一 tick 继续重试
@@ -123,6 +126,7 @@ public class SummyEnchantmentClient implements ClientModInitializer {
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
 			EnchantmentRef.clearClientRegistry();
 			particlePreferenceDirty = true;
+			CustomParticleEffects.clear();
 			serverSupportsLongDistanceParticles = false;
 			// 换服务器 / 切换世界时清掉箭矢特性表（客户端侧只需轻盈表）
 			ArrowTraits.clearAll();
@@ -253,8 +257,9 @@ public class SummyEnchantmentClient implements ClientModInitializer {
 	private static void sendParticlePreferenceNow() {
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
 		ClientPlayNetworking.send(new ConfigSync.ParticleStylePayload(
-				config.arrowParticle, config.arrowParticleLongDistance, config.arrowParticleDistance,
-				config.meleeParticle, config.meleeSweepParticle, config.meleeParticleEffect,
-				config.surpriseParticle, config.deathParticle, config.nimbleStepsSound));
+				CustomParticleSync.legacyStyle(config.arrowParticle, 0), config.arrowParticleLongDistance, config.arrowParticleDistance,
+				CustomParticleSync.legacyStyle(config.meleeParticle, 0), CustomParticleSync.legacyStyle(config.meleeSweepParticle, 0), config.meleeParticleEffect,
+				CustomParticleSync.legacyStyle(config.surpriseParticle, 2), CustomParticleSync.legacyStyle(config.deathParticle, 12), config.nimbleStepsSound));
+		CustomParticleEffects.sendPreference();
 	}
 }

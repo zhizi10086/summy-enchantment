@@ -35,10 +35,12 @@ public enum ArrowParticleStyle {
 	/** 11 附魔命中 */
 	ENCHANTED_HIT(11, ParticleTypes.ENCHANTED_HIT),
 	/** 12 烟花 */
-	FIREWORK(12, ParticleTypes.FIREWORK);
+	FIREWORK(12, ParticleTypes.FIREWORK),
+	/** 13 自定义粒子，描述通过独立可选通道同步。 */
+	CUSTOM(13, null);
 
 	/** 档位数量（0~12 共 13 档） */
-	public static final int COUNT = 13;
+	public static final int COUNT = 14;
 	/** 缓存枚举数组：byIndex 在"每支箭每 tick"的热路径上，避免每次都克隆 values() */
 	private static final ArrowParticleStyle[] VALUES = values();
 

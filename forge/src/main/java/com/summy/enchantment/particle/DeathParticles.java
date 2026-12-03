@@ -3,9 +3,11 @@ package com.summy.enchantment.particle;
 import com.summy.enchantment.config.ArrowParticleStyle;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.network.ParticlePreferences;
+import com.summy.enchantment.network.CustomParticleSync;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
@@ -54,7 +56,8 @@ public final class DeathParticles {
 			int style = victimPreference != null
 					? victimPreference.deathStyle()
 					: (viewerPreference == null ? 0 : viewerPreference.deathStyle());
-			ParticleOptions particle = ArrowParticleStyle.byIndex(style).particle();
+			boolean custom = style == ArrowParticleStyle.CUSTOM.index();
+			ParticleOptions particle = custom ? ParticleTypes.FIREWORK : ArrowParticleStyle.byIndex(style).particle();
 			if (particle == null) {
 				continue;
 			}
@@ -63,6 +66,11 @@ public final class DeathParticles {
 				radius = Math.max(radius, viewerPreference.distance());
 			}
 			if (viewer.distanceToSqr(position) > radius * radius) {
+				continue;
+			}
+			if (custom && CustomParticleSync.sendBurst(viewer, ParticlePreferences.customParticle(
+					victimPreference != null ? victim.getUUID() : viewer.getUUID(), ParticlePreferences.Channel.DEATH),
+					3, position.x, position.y, position.z, COUNT, SPREAD, SPREAD, SPREAD, SPEED)) {
 				continue;
 			}
 			world.sendParticles(viewer, particle, true, position.x, position.y, position.z,

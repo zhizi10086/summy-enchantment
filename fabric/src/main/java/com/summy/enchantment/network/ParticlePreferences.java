@@ -1,6 +1,8 @@
 package com.summy.enchantment.network;
 
 import com.summy.enchantment.config.ArrowParticleStyle;
+import com.summy.enchantment.config.CustomParticle;
+import java.util.List;
 import com.summy.enchantment.config.DodgeSoundStyle;
 import com.summy.enchantment.particle.MeleeParticleLevels;
 
@@ -24,6 +26,34 @@ public final class ParticlePreferences {
 	/** 一名玩家的粒子偏好 */
 	public record Preference(int style, boolean longDistance, int distance, int meleeStyle, int sweepStyle,
 			int meleeEffect, int surpriseStyle, int deathStyle, int dodgeSound) {
+	}
+
+	public enum Channel { ARROW, HIT, SWEEP, SURPRISE, DEATH }
+
+	/** 自定义偏好按箭、命中、横扫、出其不意、死亡排列。 */
+	public record CustomPreference(int mask, List<CustomParticle> particles) {
+		public CustomPreference {
+			mask &= 31;
+			particles = List.copyOf(particles);
+			if (particles.size() != Channel.values().length) {
+				throw new IllegalArgumentException("自定义粒子偏好必须包含五个通道");
+			}
+		}
+
+		public int style(Channel channel, int original) {
+			return (mask & (1 << channel.ordinal())) != 0 ? ArrowParticleStyle.CUSTOM.index() : original;
+		}
+	}
+
+	private static final Map<UUID, CustomPreference> CUSTOM = new ConcurrentHashMap<>();
+
+	public static void setCustom(UUID playerId, CustomPreference preference) {
+		if (playerId != null) CUSTOM.put(playerId, preference);
+	}
+
+	public static CustomParticle customParticle(UUID playerId, Channel channel) {
+		CustomPreference custom = playerId == null ? null : CUSTOM.get(playerId);
+		return custom == null ? CustomParticle.EMPTY : custom.particles().get(channel.ordinal());
 	}
 
 	private static final Map<UUID, Preference> PREFERENCES = new ConcurrentHashMap<>();
@@ -58,12 +88,14 @@ public final class ParticlePreferences {
 	public static void clear(UUID playerId) {
 		if (playerId != null) {
 			updateLongDistanceCount(PREFERENCES.remove(playerId), null);
+			CUSTOM.remove(playerId);
 		}
 	}
 
 	/** 服务端停止时清空 */
 	public static void clearAll() {
 		PREFERENCES.clear();
+		CUSTOM.clear();
 		longDistanceUsers = 0;
 	}
 
@@ -89,7 +121,14 @@ public final class ParticlePreferences {
 
 	/** 该玩家的偏好；没有记录时返回 null */
 	public static Preference preferenceOf(UUID playerId) {
-		return playerId == null ? null : PREFERENCES.get(playerId);
+		Preference preference = playerId == null ? null : PREFERENCES.get(playerId);
+		CustomPreference custom = playerId == null ? null : CUSTOM.get(playerId);
+		if (preference == null || custom == null) return preference;
+		return new Preference(custom.style(Channel.ARROW, preference.style()), preference.longDistance(),
+				preference.distance(), custom.style(Channel.HIT, preference.meleeStyle()),
+				custom.style(Channel.SWEEP, preference.sweepStyle()), preference.meleeEffect(),
+				custom.style(Channel.SURPRISE, preference.surpriseStyle()),
+				custom.style(Channel.DEATH, preference.deathStyle()), preference.dodgeSound());
 	}
 
 	/** 是否已经登记过这名玩家的偏好 */

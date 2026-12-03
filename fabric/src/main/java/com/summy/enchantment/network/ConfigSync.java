@@ -39,6 +39,7 @@ public final class ConfigSync {
 			return;
 		}
 		payloadsRegistered = true;
+		CustomParticleSync.registerPayloads();
 		PayloadTypeRegistry.playC2S().register(ParticleStylePayload.ID, ParticleStylePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(ConfigPayload.ID, ConfigPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(ParticleRequestPayload.ID, ParticleRequestPayload.CODEC);
@@ -47,6 +48,7 @@ public final class ConfigSync {
 
 	public static void registerServerReceivers() {
 		registerPayloads();
+		CustomParticleSync.registerServer();
 		ServerPlayNetworking.registerGlobalReceiver(ParticleStylePayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
 			ParticlePreferences.Preference preference = ParticlePreferences.set(

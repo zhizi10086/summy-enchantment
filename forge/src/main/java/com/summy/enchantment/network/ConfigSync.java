@@ -34,6 +34,7 @@ public final class ConfigSync {
 	}
 
 	public static void registerPayloadHandlers(RegisterPayloadHandlersEvent event) {
+		CustomParticleSync.registerPayloadHandlers(event);
 		PayloadRegistrar registrar = event.registrar(Integer.toString(PARTICLE_PROTOCOL_VERSION));
 		registrar.playToServer(ParticleStylePayload.TYPE, ParticleStylePayload.CODEC,
 				(payload, context) -> context.enqueueWork(() -> handleParticleStyle(payload, context)));
@@ -50,6 +51,7 @@ public final class ConfigSync {
 
 	/** 保留原入口名，旧调用无需改动。 */
 	public static void registerServerReceivers() {
+		CustomParticleSync.registerServer();
 	}
 
 	private static void handleParticleStyle(ParticleStylePayload payload,

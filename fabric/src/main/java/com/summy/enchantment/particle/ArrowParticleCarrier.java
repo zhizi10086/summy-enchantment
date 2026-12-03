@@ -1,5 +1,7 @@
 package com.summy.enchantment.particle;
 
+import com.summy.enchantment.config.CustomParticle;
+
 /**
  * 箭矢上"射手选定的粒子档位"的访问接口，由 Mixin 实现在 {@code PersistentProjectileEntity} 上。
  *
@@ -8,6 +10,10 @@ package com.summy.enchantment.particle;
  * （生物、发射器、未装本模组的玩家射出的箭），此时观者按自己的设置渲染。
  */
 public interface ArrowParticleCarrier {
+	/** 箭射出时保存的自定义粒子描述。 */
+	CustomParticle summyEnchantment$getCustomParticle();
+	void summyEnchantment$setCustomParticle(CustomParticle particle);
+
 	/** 读取这支箭携带的射手档位；-1 表示未携带 */
 	int summyEnchantment$getParticleStyle();
 
