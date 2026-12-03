@@ -3,7 +3,10 @@ package com.summy.enchantment;
 import com.summy.enchantment.command.SummyEnchantmentCommand;
 import com.summy.enchantment.compat.ExternalEnchantmentCompat;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
+import com.summy.enchantment.effect.SharpnessDamageEffect;
 import com.summy.enchantment.event.SummyEnchantmentEvents;
+import net.minecraft.core.registries.Registries;
+import net.neoforged.neoforge.registries.RegisterEvent;
 import com.summy.enchantment.network.ConfigSync;
 import com.summy.enchantment.registry.ModAttributes;
 import com.summy.enchantment.registry.ModEnchantments;
@@ -38,6 +41,8 @@ public class SummyEnchantment {
 		modBus.addListener(ConfigSync::registerPayloadHandlers);
 
 		// 自定义内容的注册统一走 Forge 的 RegisterEvent（模组构造器阶段注册表已锁定）
+		modBus.addListener((RegisterEvent event) -> event.register(
+				Registries.ENCHANTMENT_VALUE_EFFECT_TYPE, id("sharpness_damage"), () -> SharpnessDamageEffect.CODEC));
 		ModStatusEffects.register(modBus);
 		ModAttributes.register(modBus);
 		ModEnchantments.register();

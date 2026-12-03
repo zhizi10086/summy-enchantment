@@ -33,10 +33,12 @@ public abstract class SpearKineticWeaponCompatMixin {
 		ItemStack spear = user.getEquippedStack(slot);
 		SpearCompat.PierceAdjustment adjustment = SpearCompat.adjustPierceDamage(
 				user, spear, target, damage, false);
+		SpearCompat.PrimaryDamage primaryDamage = SpearCompat.PrimaryDamage.capture(target, dealDamage);
 		boolean hit = original.call(
 				spearUser, slot, target, adjustment.parameter(), dealDamage, knockback, dismount);
+		boolean landed = primaryDamage.landed();
 		if (dealDamage) {
-			SpearCompat.settleHit(user, spear, target, damage, adjustment, hit, "spearCharge");
+			SpearCompat.settleHit(user, spear, target, damage, adjustment, landed, "spearCharge");
 		}
 		return hit;
 	}

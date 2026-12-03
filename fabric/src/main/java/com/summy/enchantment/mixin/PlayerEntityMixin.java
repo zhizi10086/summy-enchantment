@@ -25,6 +25,7 @@ import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -50,6 +51,12 @@ import java.util.Set;
  */
 @Mixin(PlayerEntity.class)
 public abstract class PlayerEntityMixin {
+	/** 生物攻击玩家时在原版难度换算之前施加力量倍率。 */
+	@ModifyVariable(method = "damage(Lnet/minecraft/entity/damage/DamageSource;F)Z", at = @At("HEAD"), argsOnly = true)
+	private float summyEnchantment$mobStrengthBeforeDifficulty(float amount, DamageSource source) {
+		return amount * CombatFormulas.mobStrengthMultiplier(source, (PlayerEntity) (Object) this);
+	}
+
 	/**
 	 * attack() 中 getAttackCooldownProgress(0.5F) 的结果。
 	 *

@@ -97,3 +97,8 @@ SE 当前未复制或打包上述模组的源码、语言文本或材质。若�
 - NeoForge Apothic Enchanting 1.6.4 单装 9/0，Apotheosis 8.9.0 完整组合 9/0，卸载场景 5/0。铁砧交易按预览扣费一次，SE 有可修装备时优先，否则上游生命修补接续处理。
 - NeoForge 与 SR 2.0.1、SRA 0.1.4、Curios 9.5.1 的核心自检 78/0，覆盖三个 SR 伤害入口。Fabric 正式包移除 SR 专用注入。
 - Backported Spears 1.8.0 专项双端各 9/0。NeoForge KubeJS 2101.7.2-build.381 的 API、脚本隔离和七类事件回归通过。
+
+## 1.4.5-rc.1+1.21.1 联动核验
+
+- 带 Clumps 的客户端核心自检，Fabric 152/0，NeoForge 147/0。经验球合并后先修补装备，再对剩余经验结算一次经验学者。
+- NeoForge 21.1.265 与 Allurement 5.0.2 同装，核对 39／40／41 级铁砧边界及单次扣费。独立 Apothic Enchanting 1.6.4、完整 Apotheosis 8.9.0 与卸载对照通过。SR 2.0.2、SRA 0.1.4 的投矛换手和 KubeJS 自检通过。

@@ -5,6 +5,7 @@ import net.minecraft.world.effect.MobEffects;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.summy.enchantment.SummyEnchantment;
+import com.summy.enchantment.combat.CombatFormulas;
 import com.summy.enchantment.combat.ExtraHit;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.effect.StrengthRework;
@@ -17,7 +18,9 @@ import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.item.ItemStack;
 import org.objectweb.asm.Opcodes;
@@ -185,6 +188,10 @@ public abstract class LivingEntityMixin {
 	private float summyEnchantment$deathsBlessing(float amount, DamageSource source) {
 		LivingEntity self = (LivingEntity) (Object) this;
 		float result = amount * EnchantmentEffects.deathsBlessingIncoming(self);
+		// 玩家在难度换算前结算；龙分部的默认生物近战仍在原调用处结算。
+		if (source != null && !(self instanceof Player) && !(self instanceof EnderDragon)) {
+			result *= CombatFormulas.mobStrengthMultiplier(source, self);
+		}
 		// 1.3.7：死神祝福·造成侧改为"全类型"，统一在这里按攻击者结算（只算直接来源、排除定值真伤与自伤）。
 		// 原来分散在近战/横扫、生物近战、矛刺、SR 斩击与投掷上的乘法已全部删除，避免重复叠加。
 		// "抑制窗口"（1.3.7）里的伤害不再乘造成侧：SR 强力斩击整条链路按原设计不吃增伤乘区

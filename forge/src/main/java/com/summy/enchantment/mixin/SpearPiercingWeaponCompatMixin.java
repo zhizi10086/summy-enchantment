@@ -30,12 +30,14 @@ public abstract class SpearPiercingWeaponCompatMixin {
 		ItemStack spear = attacker.getItemBySlot(slot);
 		SpearCompat.PierceAdjustment adjustment = SpearCompat.adjustPierceDamage(
 				attacker, spear, target, damage, true);
+		SpearCompat.PrimaryDamage primaryDamage = SpearCompat.PrimaryDamage.capture(target, dealDamage);
 		boolean hit = original.call(
 				spearUser, slot, target, adjustment.parameter(), dealDamage, knockback, dismount);
+		boolean landed = primaryDamage.landed();
 		if (dealDamage) {
-			SpearCompat.settleHit(attacker, spear, target, damage, adjustment, hit, "spearStab");
+			SpearCompat.settleHit(attacker, spear, target, damage, adjustment, landed, "spearStab");
 		}
-		if (hit && dealDamage) {
+		if (landed) {
 			MeleeParticles.spawnOnHit(attacker, target);
 		}
 		return hit;

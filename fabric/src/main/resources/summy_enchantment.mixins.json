@@ -2,6 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.summy.enchantment.mixin",
+  "plugin": "com.summy.enchantment.compat.SummyEnchantmentMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "AnvilScreenHandlerMixin",
@@ -14,6 +15,7 @@
     "EnderDragonHitMixin",
     "EnchantmentMixin",
     "EnchantmentHelperMixin",
+    "EnchantRandomlyLootMixin",
     "ExperienceOrbEntityMixin",
     "HungerManagerMixin",
     "ItemMixin",

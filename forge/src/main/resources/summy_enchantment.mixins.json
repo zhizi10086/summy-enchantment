@@ -14,6 +14,7 @@
     "EnderDragonHitMixin",
     "EnchantmentMixin",
     "EnchantmentHelperMixin",
+    "EnchantRandomlyLootMixin",
     "ExperienceOrbEntityMixin",
     "HungerManagerMixin",
     "ItemMixin",

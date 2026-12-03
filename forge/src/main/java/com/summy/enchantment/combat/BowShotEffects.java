@@ -3,12 +3,10 @@ package com.summy.enchantment.combat;
 import com.summy.enchantment.SummyEnchantment;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.network.ConfigSync;
-import com.summy.enchantment.registry.EnchantmentRef;
 import com.summy.enchantment.registry.ModEnchantments;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.enchantment.Enchantments;
 
 /**
  * 1.21.1 弓类武器在箭矢生成后的统一效果入口。
@@ -26,7 +24,10 @@ public final class BowShotEffects {
 			}
 		}
 		applyArrowTraits(bow, arrow, drawTicks);
-		applyBowCrossbowEnchantments(bow, arrow);
+		// 由原版按附魔生成所有箭矢，每支箭只附加命中标记。
+		if (SummyEnchantmentConfig.get().enableCrossbowCompat) {
+			EnchantmentEffects.markMultishotArrow(bow, arrow);
+		}
 		if (EnchantmentEffects.rollPhantomArrow(bow)) {
 			EnchantmentEffects.markExtraHitArrow(arrow);
 			EnchantmentEffects.spawnExtraArrow(arrow);
@@ -54,24 +55,5 @@ public final class BowShotEffects {
 				&& arrow.getOwner() instanceof LivingEntity shooter) {
 			ArrowTraits.markDeathEye(arrow, shooter);
 		}
-	}
-
-	private static void applyBowCrossbowEnchantments(ItemStack bow, AbstractArrow arrow) {
-		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (!config.enableCrossbowCompat) {
-			return;
-		}
-		int multishot = EnchantmentRef.level(bow, Enchantments.MULTISHOT);
-		if (multishot <= 0) {
-			return;
-		}
-		EnchantmentEffects.markMultishotArrow(bow, arrow);
-		if (!(arrow.getOwner() instanceof LivingEntity shooter)) {
-			return;
-		}
-		double spread = config.multishotSpreadDegrees;
-		float inaccuracy = config.bowInaccuracy;
-		EnchantmentEffects.spawnMultishotArrow(arrow, bow, shooter, -spread, inaccuracy);
-		EnchantmentEffects.spawnMultishotArrow(arrow, bow, shooter, spread, inaccuracy);
 	}
 }

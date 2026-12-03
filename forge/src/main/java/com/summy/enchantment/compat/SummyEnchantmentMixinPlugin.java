@@ -49,5 +49,8 @@ public final class SummyEnchantmentMixinPlugin implements IMixinConfigPlugin {
 
 	@Override
 	public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+		if (mixinClassName.equals("com.summy.enchantment.mixin.ExperienceOrbEntityMixin")) {
+			ClumpsScholarCompat.patchPickup(targetClass);
+		}
 	}
 }

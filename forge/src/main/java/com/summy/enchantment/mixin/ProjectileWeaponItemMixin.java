@@ -70,11 +70,13 @@ public abstract class ProjectileWeaponItemMixin {
 					target = "Lnet/minecraft/world/item/enchantment/EnchantmentHelper;processProjectileSpread(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/Entity;F)F"
 			)
 	)
-	private float summyEnchantment$crossbowSpread(float original,
+	private float summyEnchantment$multishotSpread(float original,
 			@Local(argsOnly = true) ItemStack weapon) {
-		if (weapon.getItem() instanceof CrossbowItem
-				&& EnchantmentRef.level(weapon, Enchantments.MULTISHOT) > 0) {
-			return SummyEnchantmentConfig.get().multishotSpreadDegrees;
+		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
+		boolean supportsMultishot = weapon.getItem() instanceof CrossbowItem
+				|| (weapon.getItem() instanceof BowItem && config.enableCrossbowCompat);
+		if (supportsMultishot && EnchantmentRef.level(weapon, Enchantments.MULTISHOT) > 0) {
+			return config.multishotSpreadDegrees;
 		}
 		return original;
 	}

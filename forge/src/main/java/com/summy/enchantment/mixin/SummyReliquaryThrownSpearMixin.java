@@ -7,8 +7,9 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
@@ -26,11 +27,12 @@ import org.spongepowered.asm.mixin.injection.At;
  * {@code invokevirtual net/minecraft/world/entity/Entity.m_6469_(...)}，
  * 写 {@code LivingEntity} 会匹配不到（{@code require = 0} 会静默跳过）。
  * handler 的第一个参数同理必须是 {@code Entity}（栈上就是它，收窄成子类在字节码层面不合法）。
- *
- * <p>SR 投掷后本体不消耗（只扣耐久），所以命中时主手仍是那把长矛，复仇的武器判定照常通过。
  */
 @Mixin(targets = "com.summy.reliquary.entity.ThrownSpear")
 public abstract class SummyReliquaryThrownSpearMixin {
+	@Shadow(remap = false)
+	public abstract ItemStack getDisplayStack();
+
 	/** 覆写 {@code AbstractArrow#onHitEntity}：dev 名 {@code onHitEntity}（生产名由 refmap 解析） */
 	@WrapOperation(
 			method = "onHitEntity(Lnet/minecraft/world/phys/EntityHitResult;)V",
@@ -42,20 +44,15 @@ public abstract class SummyReliquaryThrownSpearMixin {
 	)
 	private boolean summyEnchantment$thrownSpear(Entity target, DamageSource source, float amount,
 			Operation<Boolean> original) {
-		return summyEnchantment$applyThrownSpear(target, source, amount, original);
-	}
-
-	/** 投掷命中：乘 ER 的伤害乘区，并吃全部命中后效果（与左键近战同档） */
-	@Unique
-	private static boolean summyEnchantment$applyThrownSpear(Entity target, DamageSource source,
-			float amount, Operation<Boolean> original) {
 		// SR 对非玩家也有一个 thrown(...) 兜底伤害源，那种情况原样放行
 		if (!(source.getDirectEntity() instanceof Player player)) {
 			return original.call(target, source, amount);
 		}
 		float adjusted = amount * MeleeSettlement.meleeMultiplier(player);
+		// SR 保存的是出手时的武器。换手、耐久消耗或空手都不改变这次结算。
+		ItemStack weapon = this.getDisplayStack();
 		boolean hit = original.call(target, source, adjusted);
-		SummyReliquaryCompat.settleHit("thrownSpear", player, player.getMainHandItem(), target, source,
+		SummyReliquaryCompat.settleHit("thrownSpear", player, weapon, target, source,
 				amount, adjusted, hit, true, true, true);
 		return hit;
 	}

@@ -1,5 +1,8 @@
 package com.summy.enchantment.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.summy.enchantment.combat.ExperienceMath;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import net.minecraft.world.entity.player.Player;
@@ -9,19 +12,14 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyConstant;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * 铁砧：消耗经验点数而不是等级，并移除"过于昂贵"。
  *
- * <p>做法是让 {@code cost} 字段承载"经验点数"：{@code updateResult} 结束后把原版的等级成本
- * 换算成从 0 级攒到该等级所需的总点数（每次 updateResult 都会重算，不存在重复换算），
- * 判定与扣费随之改成按点数处理；两处 40 级截断（"过于昂贵"）被改为不生效。
+ * <p>铁砧先完成等级费用计算，再把结果与换算后的点数一起同步。取出判定与扣费均使用点数。
  */
 @Mixin(AnvilMenu.class)
 public abstract class AnvilScreenHandlerMixin {
@@ -30,8 +28,9 @@ public abstract class AnvilScreenHandlerMixin {
 	@Final
 	private DataSlot cost;
 
-	/** 成本换算：等级 → 从 0 级到该等级所需经验点数 */
-	@Inject(method = "createResult", at = @At("TAIL"))
+	/** 等待 Allurement 应用封顶和重命名费用，再同步最终点数。 */
+	@Inject(method = "createResult", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/inventory/AnvilMenu;broadcastChanges()V"))
 	private void summyEnchantment$convertCostToPoints(CallbackInfo ci) {
 		if (!SummyEnchantmentConfig.get().enableAnvilXpCost) {
 			return;
@@ -67,32 +66,25 @@ public abstract class AnvilScreenHandlerMixin {
 		cir.setReturnValue((player.getAbilities().instabuild || spendable >= cost) && cost > 0);
 	}
 
-	/** 扣费：把"扣等级"换成"扣经验点数"（此时 cost 已经是点数，原版传进来的是负值） */
-	@Redirect(
+	/** SE 开启时扣一次点数，关闭时把扣费交回原版或已包装此调用的模组。 */
+	@WrapOperation(
 			method = "onTake(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/item/ItemStack;)V",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Player;giveExperienceLevels(I)V")
 	)
-	private void summyEnchantment$payWithPoints(Player player, int levels) {
+	private void summyEnchantment$payWithPoints(Player player, int costChange, Operation<Void> original) {
 		if (SummyEnchantmentConfig.get().enableAnvilXpCost) {
-			player.giveExperiencePoints(levels);
+			player.giveExperiencePoints(costChange);
 		} else {
-			player.giveExperienceLevels(levels);
+			original.call(player, costChange);
 		}
 	}
 
-	/**
-	 * 移除"过于昂贵"。
-	 *
-	 * <p>updateResult 里 40 出现三处：第 1 处是"堆叠修复成本固定 40"（保留），
-	 * 第 2、3 处是 40 级截断（把成本压到 39 / 清空结果），这里让后两处永不触发。
-	 */
-	@ModifyConstant(method = "createResult", constant = @Constant(intValue = 40, ordinal = 1))
-	private int summyEnchantment$keepCostAbove40(int original) {
-		return SummyEnchantmentConfig.get().enableAnvilXpCost ? Integer.MAX_VALUE : original;
-	}
-
-	@ModifyConstant(method = "createResult", constant = @Constant(intValue = 40, ordinal = 2))
-	private int summyEnchantment$keepExpensiveResult(int original) {
-		return SummyEnchantmentConfig.get().enableAnvilXpCost ? Integer.MAX_VALUE : original;
+	/** 仅让纯重命名的截断比较和清空结果的比较通过，保留数据槽中的实际等级费用。 */
+	@ModifyExpressionValue(method = "createResult", at = {
+			@At(value = "INVOKE", target = "Lnet/minecraft/world/inventory/DataSlot;get()I", ordinal = 0),
+			@At(value = "INVOKE", target = "Lnet/minecraft/world/inventory/DataSlot;get()I", ordinal = 1)
+	}, require = 2)
+	private int summyEnchantment$skipLevelLimitChecks(int current) {
+		return SummyEnchantmentConfig.get().enableAnvilXpCost ? 0 : current;
 	}
 }

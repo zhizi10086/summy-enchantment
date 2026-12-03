@@ -50,11 +50,13 @@ public abstract class RangedWeaponItemMixin {
 					target = "Lnet/minecraft/enchantment/EnchantmentHelper;getProjectileSpread(Lnet/minecraft/server/world/ServerWorld;Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/Entity;F)F"
 			)
 	)
-	private static float summyEnchantment$crossbowSpread(float original,
+	private static float summyEnchantment$multishotSpread(float original,
 			@Local(argsOnly = true) ItemStack weapon) {
-		if (weapon.getItem() instanceof CrossbowItem
-				&& EnchantmentRef.level(weapon, Enchantments.MULTISHOT) > 0) {
-			return SummyEnchantmentConfig.get().multishotSpreadDegrees;
+		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
+		boolean supportsMultishot = weapon.getItem() instanceof CrossbowItem
+				|| (weapon.getItem() instanceof BowItem && config.enableCrossbowCompat);
+		if (supportsMultishot && EnchantmentRef.level(weapon, Enchantments.MULTISHOT) > 0) {
+			return config.multishotSpreadDegrees;
 		}
 		return original;
 	}

@@ -36,6 +36,7 @@ import net.minecraft.registry.tag.TagKey;
 import net.minecraft.registry.tag.DamageTypeTags;
 import net.minecraft.entity.damage.DamageType;
 import net.minecraft.item.BowItem;
+import net.minecraft.item.CrossbowItem;
 import net.minecraft.item.AxeItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -55,8 +56,6 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
@@ -86,10 +85,6 @@ public final class EnchantmentEffects {
 			SummyEnchantment.id("life_shield_absorption_cap");
 	/** 复仇窗口：玩家 UUID → 窗口结束的世界 tick */
 	private static final Map<UUID, Long> REVENGE_WINDOW = new ConcurrentHashMap<>();
-	/** 灵魂加护冷却：玩家 UUID → 可再次触发的世界 tick */
-	private static final Map<UUID, Long> SOUL_GRACE_COOLDOWN = new ConcurrentHashMap<>();
-	/** 灵魂加护复活后的恶咒抑制窗口：玩家 UUID → 抑制结束的世界 tick */
-	private static final Map<UUID, Long> SOUL_GRACE_CALAMITY_SUPPRESSION = new ConcurrentHashMap<>();
 	/** 斩杀的伤害类型 id（用于专属死亡信息） */
 	private static final Identifier EXECUTION_DAMAGE_ID = SummyEnchantment.id("execution");
 	/** 生命护盾记账缓存：每个实体上一次"预期的吸收总量" */
@@ -666,7 +661,8 @@ public final class EnchantmentEffects {
 	/** 幻影箭：本次射击是否额外射出一支箭 */
 	public static boolean rollPhantomArrow(ItemStack weapon) {
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (!config.enablePhantomArrow || ModEnchantments.PHANTOM_ARROW == null) {
+		if (!config.enablePhantomArrow || ModEnchantments.PHANTOM_ARROW == null
+				|| (weapon.getItem() instanceof CrossbowItem && !config.enableCrossbowCompat)) {
 			return false;
 		}
 		int level = levelOf(weapon, ModEnchantments.PHANTOM_ARROW);
@@ -697,16 +693,14 @@ public final class EnchantmentEffects {
 	private static final double PHANTOM_SPREAD_DEGREES = 2.5D;
 
 	/**
-	 * 复制一支"额外箭"的公共部分：同类型实体 + NBT 复制 + 归属/粒子档位继承 + 不可拾取。
+	 * 复制一支幻影箭：同类型实体、继承箭矢数据和归属、不可拾取。
 	 *
 	 * <p>属性（伤害/暴击/击退/穿透/着火等）全部随 NBT 带走，因此额外箭与主箭表现一致。
 	 *
 	 * <p><b>归属者必须显式补</b>：{@code PersistentProjectileEntity} 的存档字段里没有 owner，
 	 * 光靠 NBT 复制得到的额外箭没有攻击者，击杀不计入射手（经验与抢夺都会丢）。1.3.6 起在这里补上。
-	 *
-	 * @param markExtraHit 是否给额外箭打"保证生效"标记（幻影箭恒定要；多重射击由 {@link #markMultishotArrow} 决定）
 	 */
-	private static PersistentProjectileEntity copyExtraArrow(PersistentProjectileEntity original, boolean markExtraHit) {
+	private static PersistentProjectileEntity copyExtraArrow(PersistentProjectileEntity original) {
 		if (original.getWorld().isClient) {
 			return null;
 		}
@@ -728,9 +722,7 @@ public final class EnchantmentEffects {
 		// 必须在 setOwner 之后：PersistentProjectileEntity#setOwner 会按主人的游戏模式重写 pickupType
 		// （生存 = ALLOWED、创造 = CREATIVE_ONLY），先设会被它覆盖。
 		extra.pickupType = PersistentProjectileEntity.PickupPermission.DISALLOWED;
-		if (markExtraHit) {
-			markExtraHitArrow(extra);
-		}
+		markExtraHitArrow(extra);
 		// 额外箭要继承"射手选定的粒子档位"：档位写在同步字节里，不会随上面的 NBT 复制过去
 		if (original instanceof ArrowParticleCarrier source && extra instanceof ArrowParticleCarrier target) {
 			target.summyEnchantment$setParticleStyle(source.summyEnchantment$getParticleStyle());
@@ -747,7 +739,7 @@ public final class EnchantmentEffects {
 
 	/** 幻影箭的额外箭：小角度偏移（2.5°）避免与主箭重叠，并打"保证生效"标记 */
 	public static void spawnExtraArrow(PersistentProjectileEntity original) {
-		PersistentProjectileEntity extra = copyExtraArrow(original, true);
+		PersistentProjectileEntity extra = copyExtraArrow(original);
 		if (extra == null) {
 			return;
 		}
@@ -758,34 +750,6 @@ public final class EnchantmentEffects {
 		double sin = Math.sin(spread);
 		extra.setVelocity(new Vec3d(velocity.x * cos - velocity.z * sin, velocity.y,
 				velocity.x * sin + velocity.z * cos));
-		original.getWorld().spawnEntity(extra);
-	}
-
-	/**
-	 * 弓的多重射击额外箭（1.3.6）：属性复制自主箭，方向按<b>原版弩的数学</b>重算。
-	 *
-	 * <p>原版 {@code CrossbowItem#shootProjectile} 的做法是：把射手视线 {@code getRotationVec(1.0F)}
-	 * 用四元数绕"上向量"（{@code getOppositeRotationVector(1.0F)}）旋转 ±散射角，再
-	 * {@code setVelocity(dirX, dirY, dirZ, 速度, 散布)}。这里逐字复刻；速度取主箭当前速度
-	 * （因此"疾矢"的倍率自动带上），散布用本模组的弓散布配置。
-	 *
-	 * @param yawOffsetDegrees 左右偏移角度（调用方传 ±散射角，得到与原版一样的一左一右）
-	 */
-	public static void spawnMultishotArrow(PersistentProjectileEntity original, ItemStack weapon, LivingEntity shooter,
-			double yawOffsetDegrees, float inaccuracy) {
-		PersistentProjectileEntity extra = copyExtraArrow(original, false);
-		if (extra == null || shooter == null) {
-			return;
-		}
-		Vec3d view = shooter.getRotationVec(1.0F);
-		Vec3d up = shooter.getOppositeRotationVector(1.0F);
-		Quaternionf rotation = new Quaternionf().setAngleAxis((float) Math.toRadians(yawOffsetDegrees),
-				up.x, up.y, up.z);
-		Vector3f dir = view.toVector3f().rotate(rotation);
-		float speed = (float) original.getVelocity().length();
-		extra.setVelocity(dir.x(), dir.y(), dir.z(), speed, inaccuracy);
-		// 与弩侧同口径：三支是否都能生效由 enable_multishot_all_hit 决定
-		markMultishotArrow(weapon, extra);
 		original.getWorld().spawnEntity(extra);
 	}
 
@@ -832,7 +796,8 @@ public final class EnchantmentEffects {
 	/** 弩射出时的疾矢加速（等级取自弩本身） */
 	public static float arrowSpeedMultiplier(ItemStack weapon) {
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (!config.enableArrowVelocity || ModEnchantments.ARROW_VELOCITY == null) {
+		if (!config.enableArrowVelocity || ModEnchantments.ARROW_VELOCITY == null
+				|| (weapon.getItem() instanceof CrossbowItem && !config.enableCrossbowCompat)) {
 			return 1.0F;
 		}
 		int level = ModEnchantments.ARROW_VELOCITY.level(weapon);
@@ -1194,33 +1159,8 @@ public final class EnchantmentEffects {
 
 	/** 灵魂加护复活后的 40 tick 内，恶咒不执行压血。 */
 	public static boolean isCalamitySuppressed(LivingEntity entity) {
-		UUID id = entity.getUuid();
-		Long until = SOUL_GRACE_CALAMITY_SUPPRESSION.get(id);
-		if (until == null) {
-			return false;
-		}
-		if (entity.getWorld().getTime() >= until) {
-			SOUL_GRACE_CALAMITY_SUPPRESSION.remove(id);
-			return false;
-		}
-		return true;
-	}
-
-	// ==================== 弩兼容 ====================
-
-	/** 弩射出的箭：把原版弓的附魔（力量/火矢/冲击）搬到弩上，数值与原版弓一致 */
-	public static void applyCrossbowEnchantments(ItemStack crossbow, PersistentProjectileEntity arrow) {
-		if (!SummyEnchantmentConfig.get().enableCrossbowCompat) {
-			return;
-		}
-		int power = EnchantmentRef.level(crossbow, Enchantments.POWER);
-		if (power > 0) {
-			arrow.setDamage(arrow.getDamage() + power * 0.5 + 0.5);
-		}
-		// 1.21 的击退附魔通过伤害管线效果结算，箭实体不再暴露 setPunch。
-		if (EnchantmentRef.level(crossbow, Enchantments.FLAME) > 0) {
-			arrow.setOnFireFor(100);
-		}
+		return entity.getWorld() instanceof ServerWorld world && SoulGraceState.get(world.getServer().getOverworld())
+				.isSuppressed(entity.getUuid(), world.getServer().getOverworld().getTime());
 	}
 
 	// ==================== 斩首 ====================
@@ -1550,19 +1490,20 @@ public final class EnchantmentEffects {
 	 */
 	public static boolean trySoulGrace(LivingEntity entity) {
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (!config.enableSoulGrace || ModEnchantments.SOUL_GRACE == null) {
+		if (!config.enableSoulGrace || ModEnchantments.SOUL_GRACE == null
+				|| !(entity.getWorld() instanceof ServerWorld world)) {
 			return false;
 		}
 		if (chestLevel(entity, ModEnchantments.SOUL_GRACE) <= 0) {
 			return false;
 		}
-		long now = entity.getWorld().getTime();
-		Long until = SOUL_GRACE_COOLDOWN.get(entity.getUuid());
-		if (until != null && now < until) {
+		ServerWorld overworld = world.getServer().getOverworld();
+		long now = overworld.getTime();
+		SoulGraceState state = SoulGraceState.get(overworld);
+		if (state.remaining(entity.getUuid(), now) > 0L) {
 			return false;
 		}
-		SOUL_GRACE_COOLDOWN.put(entity.getUuid(), now + (long) config.soulGraceCooldownSeconds * 20L);
-		SOUL_GRACE_CALAMITY_SUPPRESSION.put(entity.getUuid(), now + 40L);
+		state.start(entity.getUuid(), now, (long) config.soulGraceCooldownSeconds * 20L);
 
 		entity.setHealth(entity.getMaxHealth());
 		clearNegativeEffects(entity);
@@ -1589,24 +1530,21 @@ public final class EnchantmentEffects {
 	 * 让"冷却效果"与服务端的冷却计时保持一致（每 20 tick 调一次）。
 	 *
 	 * <p>效果只作显示，所以喝牛奶、{@code /effect clear} 把图标清掉也不会绕过冷却：
-	 * 下一次同步会把剩余时长重新挂上；冷却结束后计时表项也会被清掉。
+	 * 下一次同步会把剩余时长重新挂上。
 	 */
 	public static void syncSoulGraceCooldown(LivingEntity entity) {
-		if (ModStatusEffects.SOUL_GRACE == null || entity.getWorld().isClient) {
+		if (ModStatusEffects.SOUL_GRACE == null || !(entity.getWorld() instanceof ServerWorld world)) {
 			return;
 		}
-		Long until = SOUL_GRACE_COOLDOWN.get(entity.getUuid());
-		long now = entity.getWorld().getTime();
-		if (until == null || now >= until) {
-			if (until != null) {
-				SOUL_GRACE_COOLDOWN.remove(entity.getUuid());
-			}
+		ServerWorld overworld = world.getServer().getOverworld();
+		long remainingTicks = SoulGraceState.get(overworld).remaining(entity.getUuid(), overworld.getTime());
+		if (remainingTicks == 0L) {
 			if (entity.hasStatusEffect(ModStatusEffects.SOUL_GRACE)) {
 				entity.removeStatusEffect(ModStatusEffects.SOUL_GRACE);
 			}
 			return;
 		}
-		int remaining = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, until - now));
+		int remaining = (int) Math.min(Integer.MAX_VALUE, remainingTicks);
 		StatusEffectInstance existing = entity.getStatusEffect(ModStatusEffects.SOUL_GRACE);
 		if (existing != null && Math.abs(existing.getDuration() - remaining) <= 20) {
 			return;
@@ -1620,10 +1558,9 @@ public final class EnchantmentEffects {
 	}
 
 	/** 自检或测试需要重新触发时清掉灵魂加护冷却；普通断线不走这里。 */
-	public static void clearSoulGraceCooldown(UUID playerId) {
-		if (playerId != null) {
-			SOUL_GRACE_COOLDOWN.remove(playerId);
-			SOUL_GRACE_CALAMITY_SUPPRESSION.remove(playerId);
+	public static void clearSoulGraceCooldown(LivingEntity entity) {
+		if (entity.getWorld() instanceof ServerWorld world) {
+			SoulGraceState.get(world.getServer().getOverworld()).clear(entity.getUuid());
 		}
 	}
 

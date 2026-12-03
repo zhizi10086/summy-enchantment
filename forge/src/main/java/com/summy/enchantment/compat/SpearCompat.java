@@ -2,6 +2,7 @@ package com.summy.enchantment.compat;
 
 import com.summy.enchantment.combat.CombatFormulas;
 import com.summy.enchantment.combat.EnchantmentEffects;
+import com.summy.enchantment.combat.ExtraHit;
 import net.neoforged.fml.ModList;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.entity.Entity;
@@ -32,6 +33,20 @@ import java.util.regex.Pattern;
 public final class SpearCompat {
 	/** 反解后的矛伤害参数，以及事件里应公开的攻击侧金额。 */
 	public record PierceAdjustment(float parameter, float attackAmount) {
+	}
+
+	/** Spears 的返回值还包含击退与下马，以主伤造成的生命或吸收变化确认附魔命中。 */
+	public record PrimaryDamage(@Nullable LivingEntity target, float health, float absorption) {
+		public static PrimaryDamage capture(Entity target, boolean dealDamage) {
+			LivingEntity living = dealDamage ? ExtraHit.livingTarget(target) : null;
+			return living == null ? new PrimaryDamage(null, 0.0F, 0.0F)
+					: new PrimaryDamage(living, living.getHealth(), living.getAbsorptionAmount());
+		}
+
+		public boolean landed() {
+			return this.target != null
+					&& (this.target.getHealth() < this.health || this.target.getAbsorptionAmount() < this.absorption);
+		}
 	}
 
 	private static final String MOD_ID = "spears";

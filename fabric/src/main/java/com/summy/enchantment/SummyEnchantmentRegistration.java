@@ -1,6 +1,9 @@
 package com.summy.enchantment;
 
+import com.summy.enchantment.effect.SharpnessDamageEffect;
 import com.summy.enchantment.registry.ModAttributes;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.Registry;
 import com.summy.enchantment.registry.ModEnchantments;
 import com.summy.enchantment.registry.ModItemGroups;
 import com.summy.enchantment.registry.ModStatusEffects;
@@ -19,6 +22,8 @@ public final class SummyEnchantmentRegistration {
 			return;
 		}
 		registered = true;
+		Registry.register(Registries.ENCHANTMENT_VALUE_EFFECT_TYPE,
+				SummyEnchantment.id("sharpness_damage"), SharpnessDamageEffect.CODEC);
 		ModStatusEffects.register();
 		ModAttributes.registerAttribute();
 		ModEnchantments.register();

@@ -2,6 +2,8 @@ package com.summy.enchantment.combat;
 
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.effect.StrengthRework;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
@@ -27,6 +29,17 @@ public final class CombatFormulas {
 			return 1.0F;
 		}
 		return 1.0F + SummyEnchantmentConfig.get().strengthMultiplierPerLevel * (effect.getAmplifier() + 1);
+	}
+
+	/** 包含绕过默认近战方法的直接攻击，例如蜜蜂蜇刺和山羊冲撞。 */
+	public static float mobStrengthMultiplier(DamageSource source, LivingEntity target) {
+		if (source.getSource() instanceof LivingEntity attacker && attacker != target
+				&& !(attacker instanceof PlayerEntity) && source.getAttacker() == attacker
+				&& (source.isOf(DamageTypes.MOB_ATTACK) || source.isOf(DamageTypes.MOB_ATTACK_NO_AGGRO)
+						|| source.isOf(DamageTypes.STING))) {
+			return strengthMultiplier(attacker);
+		}
+		return 1.0F;
 	}
 
 	/**
