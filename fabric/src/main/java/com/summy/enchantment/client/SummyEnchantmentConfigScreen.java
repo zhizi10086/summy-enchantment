@@ -4,6 +4,7 @@ import com.summy.enchantment.config.ArrowParticleStyle;
 import com.summy.enchantment.config.ConfigLayout;
 import com.summy.enchantment.config.ConfigLayout.Group;
 import com.summy.enchantment.config.ConfigLayout.Section;
+import com.summy.enchantment.config.CustomParticle;
 import com.summy.enchantment.config.DodgeSoundStyle;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.config.SummyEnchantmentConfig.Option;
@@ -56,6 +57,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 
 	private final Screen parent;
 	private final Map<Option, Draft> drafts = new EnumMap<>(Option.class);
+	private final Map<Option, CustomParticle> customDrafts = new EnumMap<>(Option.class);
 	private final List<ClickableWidget> content = new ArrayList<>();
 	private final List<SettingRow> rows = new ArrayList<>();
 	private Section section = Section.GENERAL;
@@ -293,6 +295,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		control.setTooltip(Tooltip.of(details(option)));
 		addContent(control);
 		ThemedButton reset = button(resetX, controlY, resetWidth, tr("reset_one"), b -> {
+			if (particleOption(option)) stageParticleDescription(option, CustomParticle.EMPTY);
 			stage(option, formatNumber(option, option.defaultValue()), option.defaultValue());
 			selected = option;
 			rebuildContent();
@@ -318,7 +321,11 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		client.setScreen(new ConfirmScreen(confirmed -> {
 			if (confirmed) {
 				drafts.clear();
+				customDrafts.clear();
 				for (Option option : Option.values()) {
+					if (editable(option) && particleOption(option)) {
+						stageParticleDescription(option, CustomParticle.EMPTY);
+					}
 					if (editable(option) && !same(option, option.get(SummyEnchantmentConfig.get()), option.defaultValue())) {
 						drafts.put(option, new Draft(formatNumber(option, option.defaultValue()), option.defaultValue()));
 					}
@@ -333,6 +340,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 
 	private void discardDrafts() {
 		drafts.clear();
+		customDrafts.clear();
 		notice = tr("discarded");
 		saveFailed = false;
 		rebuildContent();
@@ -340,6 +348,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 
 	private void applyDrafts() {
 		Map<Option, Double> edits = new EnumMap<>(Option.class);
+		Map<Option, CustomParticle> particleEdits = new EnumMap<>(customDrafts);
 		for (Map.Entry<Option, Draft> entry : drafts.entrySet()) {
 			if (entry.getValue().value() == null || !editable(entry.getKey())) return;
 			edits.put(entry.getKey(), entry.getValue().value());
@@ -357,22 +366,23 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 			}
 			saving = true;
 			server.execute(() -> {
-				boolean saved = SummyEnchantmentConfig.commitEdits(edits, false);
+				boolean saved = SummyEnchantmentConfig.commitEdits(edits, particleEdits, false);
 				if (saved) ConfigSync.broadcast(server);
-				client.execute(() -> finishApply(saved, edits));
+				client.execute(() -> finishApply(saved, edits, particleEdits));
 			});
 		} else {
-			finishApply(SummyEnchantmentConfig.commitEdits(edits, clientOnly), edits);
+			finishApply(SummyEnchantmentConfig.commitEdits(edits, particleEdits, clientOnly), edits, particleEdits);
 		}
 	}
 
-	private void finishApply(boolean saved, Map<Option, Double> edits) {
+	private void finishApply(boolean saved, Map<Option, Double> edits, Map<Option, CustomParticle> particleEdits) {
 		saving = false;
 		saveFailed = !saved;
 		notice = tr(saved ? "applied" : "save_failed");
 		if (saved) {
 			drafts.clear();
-			if (edits.keySet().stream().anyMatch(Option::clientOnly)) {
+			customDrafts.clear();
+			if (!particleEdits.isEmpty() || edits.keySet().stream().anyMatch(Option::clientOnly)) {
 				SummyEnchantmentClient.publishParticlePreference();
 			}
 		}
@@ -381,8 +391,8 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 
 	private void updateButtons() {
 		boolean invalid = drafts.values().stream().anyMatch(draft -> draft.value() == null);
-		apply.active = !saving && !invalid && !drafts.isEmpty();
-		discard.active = !saving && !drafts.isEmpty();
+		apply.active = !saving && !invalid && hasDrafts();
+		discard.active = !saving && hasDrafts();
 		resetAll.active = !saving && Arrays.stream(Option.values()).anyMatch(o -> editable(o) && !atDefault(o));
 		for (SettingRow row : rows) {
 			Option option = row.option();
@@ -394,7 +404,38 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 	}
 
 	private boolean atDefault(Option option) {
-		return !invalid(option) && same(option, currentValue(option), option.defaultValue());
+		return !invalid(option) && same(option, currentValue(option), option.defaultValue())
+				&& (!particleOption(option) || currentParticle(option).equals(CustomParticle.EMPTY));
+	}
+
+	private static boolean particleOption(Option option) {
+		return option == Option.ARROW_PARTICLE || option == Option.MELEE_PARTICLE
+				|| option == Option.MELEE_SWEEP_PARTICLE || option == Option.SURPRISE_PARTICLE
+				|| option == Option.DEATH_PARTICLE;
+	}
+
+	private CustomParticle currentParticle(Option option) {
+		return customDrafts.getOrDefault(option, SummyEnchantmentConfig.get().customParticle(option));
+	}
+
+	private void stageParticleDescription(Option option, CustomParticle particle) {
+		if (particle.equals(SummyEnchantmentConfig.get().customParticle(option))) {
+			customDrafts.remove(option);
+		} else {
+			customDrafts.put(option, particle);
+		}
+	}
+
+	private boolean hasDraft(Option option) {
+		return drafts.containsKey(option) || customDrafts.containsKey(option);
+	}
+
+	private boolean hasDrafts() {
+		return !drafts.isEmpty() || !customDrafts.isEmpty();
+	}
+
+	private long pendingCount() {
+		return Arrays.stream(Option.values()).filter(this::hasDraft).count();
 	}
 
 	private boolean invalid(Option option) {
@@ -440,11 +481,14 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		if (drawer) {
 			drawer = false;
 			rebuildContent();
-		} else if (drafts.isEmpty()) {
+		} else if (!hasDrafts()) {
 			client.setScreen(parent);
 		} else {
 			client.setScreen(new ConfirmScreen(discarded -> {
-				if (discarded) drafts.clear();
+				if (discarded) {
+					drafts.clear();
+					customDrafts.clear();
+				}
 				client.setScreen(discarded ? parent : this);
 			}, tr("leave_title"), tr("leave_body"), tr("discard"), tr("cancel")));
 		}
@@ -561,13 +605,13 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 			int end = row.y() + rowHeight - 3;
 			graphics.fill(start, row.y(), edge, end, focus ? FOCUS : ROW);
 			graphics.fill(start + 1, row.y() + 1, edge - 1, end - 1, focus ? SELECTED : ROW);
-			int color = invalid(option) ? ERROR : drafts.containsKey(option) ? AMBER : TEXT;
+			int color = invalid(option) ? ERROR : hasDraft(option) ? AMBER : TEXT;
 			Text name = label(option);
 			String unit = unitKey(option);
 			if (unit != null) name = tr("with_unit", name, tr("unit." + unit));
 			drawClipped(graphics, name, start + 5, row.y() + (rowHeight == 43 ? 4 : 8),
 					row.labelRight() - start - 5, color);
-			if (drafts.containsKey(option)) {
+			if (hasDraft(option)) {
 				graphics.fill(start + 1, row.y() + 2, start + 3, end - 2, color);
 			}
 			if (mouseX >= start && mouseX < row.labelRight() && mouseY >= row.y() && mouseY < end) hovered = row;
@@ -601,9 +645,9 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 	private void drawFooter(DrawContext graphics) {
 		int errors = (int) drafts.values().stream().filter(draft -> draft.value() == null).count();
 		Text text = saving ? tr("saving") : errors > 0 ? tr("invalid_drafts", errors)
-				: !drafts.isEmpty() && !saveFailed ? tr("pending", drafts.size())
+				: hasDrafts() && !saveFailed ? tr("pending", pendingCount())
 				: notice != null ? notice : tr(remote() ? "remote_mode" : "local_mode");
-		int color = errors > 0 || saveFailed ? ERROR : drafts.isEmpty() ? MUTED : AMBER;
+		int color = errors > 0 || saveFailed ? ERROR : !hasDrafts() ? MUTED : AMBER;
 		drawClipped(graphics, text, MARGIN, listBottom + 5, width - 2 * MARGIN, color);
 	}
 
@@ -619,7 +663,12 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		if (option.kind() == Option.Kind.DOUBLE || option.kind() == Option.Kind.INTEGER) {
 			text.append("\n").append(tr("range", displayedValue(option, option.min()), displayedValue(option, option.max())));
 		}
-		if (drafts.containsKey(option)) text.append("\n").append(tr("pending_one"));
+		if (particleOption(option) && !currentParticle(option).equals(CustomParticle.EMPTY)) {
+			CustomParticle particle = currentParticle(option);
+			text.append("\n").append(tr("custom_description", particle.id(),
+					particle.parameters().isEmpty() ? tr("custom_no_parameters") : particle.parameters()));
+		}
+		if (hasDraft(option)) text.append("\n").append(tr("pending_one"));
 		return text;
 	}
 
@@ -795,6 +844,11 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		}
 
 		private void choose(int value) {
+			if (particleOption(option) && value == ArrowParticleStyle.CUSTOM.index()) {
+				closeDropdown(false);
+				client.setScreen(new CustomParticleEditor(option));
+				return;
+			}
 			stage(option, formatNumber(option, value), (double) value);
 			trigger.setMessage(valueLabel(option));
 			closeDropdown(true);
@@ -810,6 +864,188 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 				int thumb = Math.max(5, popupHeight * capacity / count);
 				int top = y + (popupHeight - thumb) * (firstChoice - min) / (count - capacity);
 				graphics.fill(x + popupWidth - 4, top, x + popupWidth - 2, top + thumb, FOCUS);
+			}
+		}
+	}
+
+	/** 子页仅回传父页草稿，取消和返回都保留父页原有编辑。 */
+	private final class CustomParticleEditor extends Screen {
+		private static final int RESULT_HEIGHT = 23;
+		private final Option option;
+		private final List<String> registeredIds = CustomParticleEffects.ids();
+		private final List<ThemedButton> resultButtons = new ArrayList<>();
+		private List<String> matches = List.of();
+		private String idInput;
+		private String parametersInput;
+		private String registryQuery = "";
+		private String validationError;
+		private TextFieldWidget particleId;
+		private TextFieldWidget parameters;
+		private TextFieldWidget registrySearch;
+		private ThemedButton use;
+		private int bodyX;
+		private int bodyWidth;
+		private int resultsTop;
+		private int resultsBottom;
+		private int resultCapacity;
+		private int firstResult;
+
+		private CustomParticleEditor(Option option) {
+			super(tr("custom_title"));
+			this.option = option;
+			CustomParticle particle = currentParticle(option);
+			idInput = particle.id();
+			parametersInput = particle.parameters();
+		}
+
+		@Override
+		protected void init() {
+			bodyX = Math.max(MARGIN, (width - 620) / 2);
+			bodyWidth = width - 2 * bodyX;
+			particleId = new TextFieldWidget(textRenderer, bodyX, 51, bodyWidth, CONTROL_HEIGHT, tr("custom_id"));
+			particleId.setMaxLength(CustomParticle.MAX_ID_LENGTH);
+			particleId.setText(idInput);
+			particleId.setPlaceholder(tr("custom_id_hint"));
+			particleId.setChangedListener(value -> {
+				idInput = value;
+				validateParticle();
+			});
+			addDrawableChild(particleId);
+			parameters = new TextFieldWidget(textRenderer, bodyX, 85, bodyWidth, CONTROL_HEIGHT, tr("custom_parameters"));
+			parameters.setMaxLength(CustomParticle.MAX_PARAMETERS_LENGTH);
+			parameters.setText(parametersInput);
+			parameters.setPlaceholder(tr("custom_parameters_hint"));
+			parameters.setTooltip(Tooltip.of(tr("custom_parameters_help")));
+			parameters.setChangedListener(value -> {
+				parametersInput = value;
+				validateParticle();
+			});
+			addDrawableChild(parameters);
+			registrySearch = new TextFieldWidget(textRenderer, bodyX, 119, bodyWidth, CONTROL_HEIGHT, tr("custom_search"));
+			registrySearch.setMaxLength(CustomParticle.MAX_ID_LENGTH);
+			registrySearch.setText(registryQuery);
+			registrySearch.setPlaceholder(tr("custom_search"));
+			registrySearch.setTooltip(Tooltip.of(tr("custom_search_help")));
+			registrySearch.setChangedListener(this::filterResults);
+			addDrawableChild(registrySearch);
+			int buttonWidth = Math.min(160, (bodyWidth - 6) / 2);
+			addDrawableChild(button(bodyX, height - 26, buttonWidth, tr("cancel"), b -> close(), false));
+			use = addDrawableChild(button(bodyX + bodyWidth - buttonWidth, height - 26, buttonWidth,
+					tr("custom_use"), b -> acceptParticle(), false));
+			use.primary = true;
+			use.setTooltip(Tooltip.of(tr("custom_draft_help")));
+			resultsTop = 145;
+			resultsBottom = height - 62;
+			resultCapacity = Math.max(0, (resultsBottom - resultsTop) / RESULT_HEIGHT);
+			resultButtons.clear();
+			refreshMatches();
+			validateParticle();
+			setFocused(particleId);
+		}
+
+		private void filterResults(String value) {
+			registryQuery = value;
+			firstResult = 0;
+			refreshMatches();
+		}
+
+		private void refreshMatches() {
+			String term = registryQuery.strip().toLowerCase(Locale.ROOT);
+			matches = registeredIds.stream().filter(id -> id.toLowerCase(Locale.ROOT).contains(term)).toList();
+			rebuildResults();
+		}
+
+		private void rebuildResults() {
+			for (ThemedButton result : resultButtons) {
+				if (getFocused() == result) setFocused(null);
+				remove(result);
+			}
+			resultButtons.clear();
+			firstResult = Math.max(0, Math.min(firstResult, Math.max(0, matches.size() - resultCapacity)));
+			for (int i = firstResult; i < Math.min(matches.size(), firstResult + resultCapacity); i++) {
+				String id = matches.get(i);
+				ThemedButton result = button(bodyX, resultsTop + (i - firstResult) * RESULT_HEIGHT, bodyWidth - 7,
+						Text.literal(id), b -> particleId.setText(id), true);
+				result.highlight = id.equals(idInput.strip());
+				result.setTooltip(Tooltip.of(Text.literal(id)));
+				resultButtons.add(addDrawableChild(result));
+			}
+		}
+
+		private void validateParticle() {
+			validationError = CustomParticleEffects.validationError(new CustomParticle(idInput, parametersInput));
+			if (use != null) use.active = validationError == null;
+			for (ThemedButton result : resultButtons) {
+				result.highlight = result.getMessage().getString().equals(idInput.strip());
+			}
+		}
+
+		private void acceptParticle() {
+			validateParticle();
+			if (validationError != null || !editable(option)) return;
+			stageParticleDescription(option, new CustomParticle(idInput, parametersInput));
+			stage(option, formatNumber(option, ArrowParticleStyle.CUSTOM.index()), (double) ArrowParticleStyle.CUSTOM.index());
+			client.setScreen(SummyEnchantmentConfigScreen.this);
+		}
+
+		@Override
+		public void close() {
+			client.setScreen(SummyEnchantmentConfigScreen.this);
+		}
+
+		@Override
+		public boolean mouseScrolled(double x, double y, double vertical) {
+			if (x >= bodyX && x <= bodyX + bodyWidth && y >= resultsTop && y < resultsBottom && vertical != 0) {
+				firstResult += vertical < 0 ? 1 : -1;
+				rebuildResults();
+				return true;
+			}
+			return super.mouseScrolled(x, y, vertical);
+		}
+
+		@Override
+		public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+			if (keyCode == GLFW.GLFW_KEY_PAGE_UP || keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
+				firstResult += keyCode == GLFW.GLFW_KEY_PAGE_DOWN ? Math.max(1, resultCapacity) : -Math.max(1, resultCapacity);
+				rebuildResults();
+				return true;
+			}
+			return super.keyPressed(keyCode, scanCode, modifiers);
+		}
+
+		@Override
+		public void renderBackground(DrawContext graphics) {
+			// 统一由当前页面绘制背景。
+		}
+
+		@Override
+		public void render(DrawContext graphics, int mouseX, int mouseY, float delta) {
+			graphics.fill(0, 0, width, height, BACKGROUND);
+			graphics.fill(bodyX, 4, bodyX + bodyWidth, 5, FOCUS);
+			drawClipped(graphics, getTitle(), bodyX, 11, bodyWidth, TEXT);
+			drawClipped(graphics, label(option), bodyX, 27, bodyWidth, MUTED);
+			drawClipped(graphics, tr("custom_id"), bodyX, 40, bodyWidth, TEXT);
+			drawClipped(graphics, tr("custom_parameters"), bodyX, 74, bodyWidth, TEXT);
+			drawClipped(graphics, tr("custom_registry", matches.size()), bodyX, 108, bodyWidth, MUTED);
+			if (matches.isEmpty() && resultCapacity > 0) {
+				drawClipped(graphics, tr("custom_no_results"), bodyX + 5, resultsTop + 6, bodyWidth - 10, MUTED);
+			}
+			if (matches.size() > resultCapacity && resultCapacity > 0) {
+				int track = resultCapacity * RESULT_HEIGHT - 3;
+				int thumb = Math.max(5, track * resultCapacity / matches.size());
+				int top = resultsTop + (track - thumb) * firstResult / (matches.size() - resultCapacity);
+				graphics.fill(bodyX + bodyWidth - 3, resultsTop, bodyX + bodyWidth - 1, resultsTop + track, ROW);
+				graphics.fill(bodyX + bodyWidth - 3, top, bodyX + bodyWidth - 1, top + thumb, FOCUS);
+			}
+			Text status = validationError == null ? tr("custom_draft_help") : Text.literal(validationError);
+			var lines = textRenderer.wrapLines(status, bodyWidth);
+			for (int i = 0; i < Math.min(2, lines.size()); i++) {
+				graphics.drawText(textRenderer, lines.get(i), bodyX, resultsBottom + 4 + i * 10, validationError == null ? MUTED : ERROR, false);
+			}
+			super.render(graphics, mouseX, mouseY, delta);
+			if (validationError != null && mouseX >= bodyX && mouseX <= bodyX + bodyWidth
+					&& mouseY >= resultsBottom + 4 && mouseY < height - 28) {
+				graphics.drawOrderedTooltip(textRenderer, textRenderer.wrapLines(status, Math.max(100, Math.min(300, bodyWidth))), mouseX, mouseY);
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package com.summy.enchantment.client;
 import com.summy.enchantment.combat.EnchantmentEffects;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.network.ConfigSync;
+import com.summy.enchantment.network.CustomParticleSync;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -44,6 +45,7 @@ public final class SummyEnchantmentClient {
 	}
 
 	public static void init() {
+		CustomParticleEffects.initialize();
 		// 物品提示（附魔书 / 装备 Shift 展开）
 		MinecraftForge.EVENT_BUS.addListener(SummyEnchantmentClient::onItemTooltip);
 		// 本能释放：客户端也做同样的检测，保证拉弓动画与使用状态即时结束/重开
@@ -127,6 +129,7 @@ public final class SummyEnchantmentClient {
 	}
 
 	private static void onClientTick(TickEvent.ClientTickEvent event) {
+		CustomParticleEffects.tick();
 		if (event.phase != TickEvent.Phase.END) {
 			return;
 		}
@@ -142,6 +145,7 @@ public final class SummyEnchantmentClient {
 	}
 
 	private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+		CustomParticleEffects.clear();
 		particlePreferenceDirty = true;
 		serverSupportsLongDistanceParticles = false;
 		if (usingServerConfig) {
@@ -190,8 +194,9 @@ public final class SummyEnchantmentClient {
 	private static void sendParticlePreferenceNow() {
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
 		ConfigSync.sendParticlePreferenceToServer(
-				config.arrowParticle, config.arrowParticleLongDistance, config.arrowParticleDistance,
-				config.meleeParticle, config.meleeSweepParticle, config.meleeParticleEffect,
-				config.surpriseParticle, config.deathParticle, config.nimbleStepsSound);
+				CustomParticleSync.legacyStyle(config.arrowParticle, 0), config.arrowParticleLongDistance, config.arrowParticleDistance,
+				CustomParticleSync.legacyStyle(config.meleeParticle, 0), CustomParticleSync.legacyStyle(config.meleeSweepParticle, 0), config.meleeParticleEffect,
+				CustomParticleSync.legacyStyle(config.surpriseParticle, 2), CustomParticleSync.legacyStyle(config.deathParticle, 12), config.nimbleStepsSound);
+		CustomParticleEffects.sendPreference();
 	}
 }

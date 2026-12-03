@@ -72,6 +72,7 @@ public final class ConfigSync {
 
 	/** 注册三条消息（模组构造时调用一次） */
 	public static void registerServerReceivers() {
+		CustomParticleSync.registerServer();
 		int id = 0;
 		INSTANCE.registerMessage(id++, ParticleStyleMsg.class, ParticleStyleMsg::encode, ParticleStyleMsg::decode,
 				ConfigSync::handleParticleStyle);

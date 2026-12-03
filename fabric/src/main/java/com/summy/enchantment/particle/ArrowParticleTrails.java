@@ -3,10 +3,12 @@ package com.summy.enchantment.particle;
 import com.summy.enchantment.config.ArrowParticleStyle;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.network.ParticlePreferences;
+import com.summy.enchantment.network.CustomParticleSync;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.projectile.PersistentProjectileEntity;
 import net.minecraft.entity.projectile.TridentEntity;
 import net.minecraft.particle.ParticleEffect;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.tag.TagKey;
@@ -137,12 +139,18 @@ public final class ArrowParticleTrails {
 				continue;
 			}
 			int style = arrowStyle;
-			ParticleEffect particle = ArrowParticleStyle.byIndex(style).particle();
+			boolean custom = style == ArrowParticleStyle.CUSTOM.index();
+			ParticleEffect particle = custom ? ParticleTypes.CRIT : ArrowParticleStyle.byIndex(style).particle();
 			if (particle == null) {
 				continue;
 			}
 			double radius = preference.distance();
 			if (viewer.squaredDistanceTo(position) > radius * radius) {
+				continue;
+			}
+			if (custom && arrow instanceof ArrowParticleCarrier carrier
+					&& CustomParticleSync.sendBurst(viewer, carrier.summyEnchantment$getCustomParticle(), 4,
+							position.x, position.y, position.z, PARTICLES_PER_TICK, 0.0D, 0.0D, 0.0D, 0.0D)) {
 				continue;
 			}
 			// force = true：原版会把半径上限放到 512 格（同时也带上包里的 longDistance 标记）

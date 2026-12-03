@@ -5,7 +5,10 @@ import com.summy.enchantment.combat.ArrowTraits;
 import com.summy.enchantment.combat.ExtraHit;
 import com.summy.enchantment.compat.SummyEnchantmentScriptHooks;
 import com.summy.enchantment.config.ArrowParticleStyle;
+import com.summy.enchantment.config.CustomParticle;
+import com.summy.enchantment.network.CustomParticleSync;
 import com.summy.enchantment.network.ParticlePreferences;
+import net.minecraft.nbt.CompoundTag;
 import com.summy.enchantment.particle.ArrowParticleCarrier;
 import com.summy.enchantment.particle.ArrowParticleTrails;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -46,6 +49,42 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(AbstractArrow.class)
 public abstract class PersistentProjectileEntityMixin implements ArrowParticleCarrier {
+	@Unique
+	private CustomParticle summyEnchantment$customParticle;
+
+	@Override
+	public CustomParticle summyEnchantment$getCustomParticle() {
+		return summyEnchantment$customParticle == null ? CustomParticle.EMPTY : summyEnchantment$customParticle;
+	}
+
+	@Override
+	public void summyEnchantment$setCustomParticle(CustomParticle particle) {
+		summyEnchantment$customParticle = particle == null ? CustomParticle.EMPTY : particle;
+		CustomParticleSync.broadcastArrow((AbstractArrow) (Object) this);
+	}
+
+	@Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
+	private void summyEnchantment$saveParticleSnapshot(CompoundTag tag, CallbackInfo ci) {
+		int style = summyEnchantment$getParticleStyle();
+		if (style == ArrowParticleStyle.UNSET) return;
+		tag.putInt("SummyParticleStyle", style);
+		CustomParticle particle = summyEnchantment$getCustomParticle();
+		tag.putString("SummyParticleId", particle.id());
+		tag.putString("SummyParticleParameters", particle.parameters());
+	}
+
+	@Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
+	private void summyEnchantment$loadParticleSnapshot(CompoundTag tag, CallbackInfo ci) {
+		if (!tag.contains("SummyParticleStyle")) return;
+		int style = tag.getInt("SummyParticleStyle");
+		summyEnchantment$setParticleStyle(style >= 0 && style < ArrowParticleStyle.COUNT ? style : ArrowParticleStyle.UNSET);
+		try {
+			summyEnchantment$setCustomParticle(new CustomParticle(tag.getString("SummyParticleId"), tag.getString("SummyParticleParameters")));
+		} catch (IllegalArgumentException exception) {
+			summyEnchantment$setCustomParticle(CustomParticle.EMPTY);
+		}
+	}
+
 	@Shadow
 	@Final
 	private static EntityDataAccessor<Byte> ID_FLAGS;
@@ -72,7 +111,7 @@ public abstract class PersistentProjectileEntityMixin implements ArrowParticleCa
 			remap = true
 	)
 	private void summyEnchantment$inheritShooterParticleStyle(Entity owner, CallbackInfo ci) {
-		if (owner == null) {
+		if (owner == null || summyEnchantment$getParticleStyle() != ArrowParticleStyle.UNSET) {
 			return;
 		}
 		if (((Entity) (Object) this).level().isClientSide) {
@@ -81,6 +120,7 @@ public abstract class PersistentProjectileEntityMixin implements ArrowParticleCa
 		int style = ParticlePreferences.styleOf(owner.getUUID());
 		if (style != ArrowParticleStyle.UNSET) {
 			summyEnchantment$setParticleStyle(style);
+			summyEnchantment$setCustomParticle(ParticlePreferences.customParticle(owner.getUUID(), ParticlePreferences.Channel.ARROW));
 		}
 	}
 
@@ -198,6 +238,7 @@ public abstract class PersistentProjectileEntityMixin implements ArrowParticleCa
 		int style = ParticlePreferences.styleOf(shooter.getUUID());
 		if (style != ArrowParticleStyle.UNSET) {
 			summyEnchantment$setParticleStyle(style);
+			summyEnchantment$setCustomParticle(ParticlePreferences.customParticle(shooter.getUUID(), ParticlePreferences.Channel.ARROW));
 		}
 	}
 

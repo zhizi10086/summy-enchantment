@@ -3,6 +3,7 @@ package com.summy.enchantment.particle;
 import com.summy.enchantment.config.ArrowParticleStyle;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.network.ParticlePreferences;
+import com.summy.enchantment.network.CustomParticleSync;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -11,6 +12,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ThrownTrident;
 import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
@@ -137,12 +139,18 @@ public final class ArrowParticleTrails {
 				continue;
 			}
 			int style = arrowStyle;
-			ParticleOptions particle = ArrowParticleStyle.byIndex(style).particle();
+			boolean custom = style == ArrowParticleStyle.CUSTOM.index();
+			ParticleOptions particle = custom ? ParticleTypes.CRIT : ArrowParticleStyle.byIndex(style).particle();
 			if (particle == null) {
 				continue;
 			}
 			double radius = preference.distance();
 			if (viewer.distanceToSqr(position) > radius * radius) {
+				continue;
+			}
+			if (custom && arrow instanceof ArrowParticleCarrier carrier
+					&& CustomParticleSync.sendBurst(viewer, carrier.summyEnchantment$getCustomParticle(), 4,
+							position.x, position.y, position.z, PARTICLES_PER_TICK, 0.0D, 0.0D, 0.0D, 0.0D)) {
 				continue;
 			}
 			// force = true：原版会把半径上限放到 512 格（同时也带上包里的 longDistance 标记）

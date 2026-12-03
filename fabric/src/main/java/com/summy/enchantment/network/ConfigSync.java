@@ -62,6 +62,7 @@ public final class ConfigSync {
 	 * 此时他射出的箭不带射手档位，观者按自己的设置渲染。
 	 */
 	public static void registerServerReceivers() {
+		CustomParticleSync.registerServer();
 		ServerPlayNetworking.registerGlobalReceiver(PARTICLE_CHANNEL, (server, player, handler, buffer, responseSender) -> {
 			int style = buffer.readVarInt();
 			// 容错读取：旧版本客户端只发档位，缺的字段用默认值

@@ -27,6 +27,10 @@ public final class ArrowParticleRenderer {
 		if (arrow instanceof ArrowParticleCarrier carrier) {
 			int style = carrier.summyEnchantment$getParticleStyle();
 			if (style != ArrowParticleStyle.UNSET) {
+				if (style == ArrowParticleStyle.CUSTOM.index()
+						&& CustomParticleEffects.resolve(carrier.summyEnchantment$getCustomParticle()) == null) {
+					return ArrowParticleStyle.VANILLA.index();
+				}
 				return style;
 			}
 		}
@@ -53,7 +57,8 @@ public final class ArrowParticleRenderer {
 			return;
 		}
 		ArrowParticleStyle style = ArrowParticleStyle.byIndex(styleOf(arrow));
-		ParticleOptions particle = style.particle();
+		ParticleOptions particle = style == ArrowParticleStyle.CUSTOM && arrow instanceof ArrowParticleCarrier carrier
+				? CustomParticleEffects.resolve(carrier.summyEnchantment$getCustomParticle()) : style.particle();
 		if (particle == null || !isArrow(arrow)) {
 			return;
 		}
@@ -72,8 +77,12 @@ public final class ArrowParticleRenderer {
 		double offsetZ = -velocity.z * 0.25D;
 		double y = (arrow.getY() + arrow.getBbHeight() * 0.6D);
 		for (int i = 0; i < TRAIL_PARTICLES_PER_TICK; i++) {
-			arrow.level().addParticle(particle, arrow.getX(), y, arrow.getZ(),
-					offsetX, offsetY, offsetZ);
+			if (style == ArrowParticleStyle.CUSTOM) {
+				CustomParticleEffects.spawn(particle, arrow.getX(), y, arrow.getZ(), offsetX, offsetY, offsetZ, 4);
+			} else {
+				arrow.level().addParticle(particle, arrow.getX(), y, arrow.getZ(),
+						offsetX, offsetY, offsetZ);
+			}
 		}
 	}
 

@@ -2,6 +2,7 @@ package com.summy.enchantment.particle;
 
 import com.summy.enchantment.config.ArrowParticleStyle;
 import com.summy.enchantment.network.ParticlePreferences;
+import com.summy.enchantment.network.CustomParticleSync;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
@@ -265,7 +266,12 @@ public final class MeleeParticles {
 				case SURPRISE -> attackerPreference.surpriseStyle();
 			};
 			int levelIndex = attackerPreference.meleeEffect();
-			ParticleEffect particle = ArrowParticleStyle.byIndex(style).particle();
+			boolean custom = style == ArrowParticleStyle.CUSTOM.index();
+			ParticleEffect particle = custom ? switch (burst.channel()) {
+				case HIT -> ParticleTypes.CRIT;
+				case SWEEP -> ParticleTypes.SWEEP_ATTACK;
+				case SURPRISE -> ParticleTypes.FLAME;
+			} : ArrowParticleStyle.byIndex(style).particle();
 			if (particle == null) {
 				continue;
 			}
@@ -283,6 +289,11 @@ public final class MeleeParticles {
 			for (int i = 0; i < pointsUsed; i++) {
 				Vec3d point = points[i];
 				if (!withinRadius(viewer, viewerPreference, point)) {
+					continue;
+				}
+				if (custom && CustomParticleSync.sendBurst(viewer, ParticlePreferences.customParticle(
+						burst.attackerId(), ParticlePreferences.Channel.valueOf(burst.channel().name())),
+						burst.channel().ordinal(), point.x, point.y, point.z, perPoint, spread, spread, spread, speed)) {
 					continue;
 				}
 				world.spawnParticles(viewer, particle, true, point.x, point.y, point.z,

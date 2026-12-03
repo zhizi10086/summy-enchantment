@@ -728,6 +728,7 @@ public final class EnchantmentEffects {
 		// 额外箭要继承"射手选定的粒子档位"：档位写在同步字节里，不会随上面的 NBT 复制过去
 		if (original instanceof ArrowParticleCarrier source && extra instanceof ArrowParticleCarrier target) {
 			target.summyEnchantment$setParticleStyle(source.summyEnchantment$getParticleStyle());
+			target.summyEnchantment$setCustomParticle(source.summyEnchantment$getCustomParticle());
 		}
 		// 1.3.7：额外箭同样要继承"轻盈等级"（并把等级同步给客户端）与"死亡之眼归属"
 		ArrowTraits.copyLightness(original, extra);

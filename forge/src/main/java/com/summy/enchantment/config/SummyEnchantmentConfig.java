@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.Map;
 
 /**
@@ -228,6 +229,8 @@ public final class SummyEnchantmentConfig {
 	public boolean enableDeathParticle = true;
 	/** 玩家死亡时爆发的粒子档位（0/1 = 不生成，2~12 = 原版粒子） */
 	public int deathParticle = 12;
+	/** 五类自定义粒子各自保存描述，切换回预设档位时继续保留。 */
+	private final Map<Option, CustomParticle> customParticles = new EnumMap<>(Option.class);
 
 	// ---------------- 斩杀 ----------------
 	public boolean enableExecution = true;
@@ -295,6 +298,10 @@ public final class SummyEnchantmentConfig {
 
 	public static SummyEnchantmentConfig get() {
 		return instance;
+	}
+
+	public CustomParticle customParticle(Option option) {
+		return customParticles.getOrDefault(option, CustomParticle.EMPTY);
 	}
 
 	/** 启动或断开远程服务器时加载本地文件，旧布局迁移前保留原件。 */
@@ -365,7 +372,16 @@ public final class SummyEnchantmentConfig {
 	}
 
 	/** 批量校验并保存草稿，落盘后才发布运行时值。 */
-	public static synchronized boolean commitEdits(Map<Option, Double> edits, boolean clientOnly) {
+	public static boolean commitEdits(Map<Option, Double> edits, boolean clientOnly) {
+		return commitEdits(edits, Map.of(), clientOnly);
+	}
+
+	/** 数字和自定义粒子描述在同一次原子写盘成功后一起生效。 */
+	public static synchronized boolean commitEdits(Map<Option, Double> edits,
+			Map<Option, CustomParticle> particleEdits, boolean clientOnly) {
+		if (edits == null || particleEdits == null) {
+			return false;
+		}
 		boolean limitToClient = clientOnly || usingRemote;
 		for (var edit : edits.entrySet()) {
 			Option option = edit.getKey();
@@ -375,12 +391,18 @@ public final class SummyEnchantmentConfig {
 				return false;
 			}
 		}
-		if (edits.isEmpty()) {
+		for (var edit : particleEdits.entrySet()) {
+			if (!supportsCustomParticle(edit.getKey()) || edit.getValue() == null) {
+				return false;
+			}
+		}
+		if (edits.isEmpty() && particleEdits.isEmpty()) {
 			return true;
 		}
 		SummyEnchantmentConfig persisted = copyOf(usingRemote ? local : instance);
 		edits.forEach((option, value) -> option.set(persisted, value));
-		if (!canWrite || !writeEdits(persisted, edits)) {
+		persisted.customParticles.putAll(particleEdits);
+		if (!canWrite || !writeEdits(persisted, edits, particleEdits)) {
 			return false;
 		}
 		local = persisted;
@@ -440,7 +462,11 @@ public final class SummyEnchantmentConfig {
 			root.getAsJsonObject(group.section().key()).add(group.key(), new JsonObject());
 		}
 		for (Option option : Option.values()) {
-			writeOption(groupObject(root, ConfigLayout.group(option)), option);
+			JsonObject group = groupObject(root, ConfigLayout.group(option));
+			writeOption(group, option);
+			if (supportsCustomParticle(option)) {
+				writeCustomParticle(group, option);
+			}
 		}
 		groupObject(root, Group.SHARPNESS).addProperty(KEY_SHARPNESS_MAX_LEVEL, sharpnessMaxLevel);
 		groupObject(root, Group.PROTECTION).addProperty(KEY_PROTECTION_MAX_LEVEL, protectionMaxLevel);
@@ -456,6 +482,14 @@ public final class SummyEnchantmentConfig {
 		}
 	}
 
+	private void writeCustomParticle(JsonObject json, Option option) {
+		CustomParticle value = customParticle(option);
+		JsonObject particle = new JsonObject();
+		particle.addProperty("id", value.id());
+		particle.addProperty("parameters", value.parameters());
+		json.add(option.key() + "_custom", particle);
+	}
+
 	private void readDisk(JsonObject json) {
 		for (Option option : Option.values()) {
 			JsonObject group = groupObject(json, ConfigLayout.group(option));
@@ -468,6 +502,9 @@ public final class SummyEnchantmentConfig {
 			}
 			if (value != null) {
 				option.set(this, value);
+			}
+			if (supportsCustomParticle(option) && group != null) {
+				customParticles.put(option, readCustomParticle(group.get(option.key() + "_custom")));
 			}
 		}
 		sharpnessMaxLevel = hiddenLevel(json, Group.SHARPNESS, KEY_SHARPNESS_MAX_LEVEL, true);
@@ -498,6 +535,33 @@ public final class SummyEnchantmentConfig {
 	private static boolean valid(Option option, double value) {
 		return Double.isFinite(value) && value >= option.min() && value <= option.max()
 				&& (option.kind() == Option.Kind.DOUBLE || value == Math.rint(value));
+	}
+
+	private static boolean supportsCustomParticle(Option option) {
+		return option != null && switch (option) {
+			case ARROW_PARTICLE, MELEE_PARTICLE, MELEE_SWEEP_PARTICLE, SURPRISE_PARTICLE, DEATH_PARTICLE -> true;
+			default -> false;
+		};
+	}
+
+	/** 单个描述损坏时仅恢复该描述，保留其余配置。 */
+	private static CustomParticle readCustomParticle(JsonElement element) {
+		if (element == null || !element.isJsonObject()) {
+			return CustomParticle.EMPTY;
+		}
+		JsonObject particle = element.getAsJsonObject();
+		for (String key : new String[]{"id", "parameters"}) {
+			JsonElement value = particle.get(key);
+			if (value != null && (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())) {
+				return CustomParticle.EMPTY;
+			}
+		}
+		try {
+			return new CustomParticle(particle.has("id") ? particle.get("id").getAsString() : "",
+					particle.has("parameters") ? particle.get("parameters").getAsString() : "");
+		} catch (IllegalArgumentException e) {
+			return CustomParticle.EMPTY;
+		}
 	}
 
 	/** 兼容旧文件曾允许的布尔、数字和数字字符串。 */
@@ -535,6 +599,7 @@ public final class SummyEnchantmentConfig {
 		}
 		copy.sharpnessMaxLevel = source.sharpnessMaxLevel;
 		copy.protectionMaxLevel = source.protectionMaxLevel;
+		copy.customParticles.putAll(source.customParticles);
 		return copy;
 	}
 
@@ -542,6 +607,9 @@ public final class SummyEnchantmentConfig {
 		for (Option option : Option.values()) {
 			if (option.clientOnly()) {
 				option.set(target, option.get(source));
+				if (supportsCustomParticle(option)) {
+					target.customParticles.put(option, source.customParticle(option));
+				}
 			}
 		}
 	}
@@ -561,7 +629,8 @@ public final class SummyEnchantmentConfig {
 		}
 	}
 
-	private static boolean writeEdits(SummyEnchantmentConfig persisted, Map<Option, Double> edits) {
+	private static boolean writeEdits(SummyEnchantmentConfig persisted, Map<Option, Double> edits,
+			Map<Option, CustomParticle> particleEdits) {
 		Path path = configPath();
 		try {
 			if (Files.notExists(path)) {
@@ -576,6 +645,14 @@ public final class SummyEnchantmentConfig {
 					return false;
 				}
 				persisted.writeOption(group, option);
+			}
+			for (Option option : particleEdits.keySet()) {
+				JsonObject group = groupObject(root, ConfigLayout.group(option));
+				if (group == null) {
+					SummyEnchantment.LOGGER.warn("[Summy Enchantment] 粒子配置目录在编辑期间发生变化，保留原文件");
+					return false;
+				}
+				persisted.writeCustomParticle(group, option);
 			}
 			return writeDisk(path, GSON.toJson(root).getBytes(StandardCharsets.UTF_8));
 		} catch (IOException | RuntimeException e) {
@@ -608,7 +685,9 @@ public final class SummyEnchantmentConfig {
 
 	/** 旧单项恢复入口继续按作用域持久化。 */
 	public static void resetOption(Option option) {
-		commitEdits(Map.of(option, option.defaultValue()), option.clientOnly());
+		Map<Option, CustomParticle> particleEdits = supportsCustomParticle(option)
+				? Map.of(option, CustomParticle.EMPTY) : Map.of();
+		commitEdits(Map.of(option, option.defaultValue()), particleEdits, option.clientOnly());
 	}
 
 	/** 旧接口和管理员指令允许重置文件专用项。 */
@@ -757,7 +836,7 @@ public final class SummyEnchantmentConfig {
 
 		// ================= 粒子与特效 =================
 		// 客户端作用域：每名玩家各自的本地设置，服务端不同步
-		ARROW_PARTICLE(Category.PARTICLES, "arrow_particle", Kind.ENUM, 0.0D, 12.0D, 1.0D, 0.0D, Scope.CLIENT),
+		ARROW_PARTICLE(Category.PARTICLES, "arrow_particle", Kind.ENUM, 0.0D, 13.0D, 1.0D, 0.0D, Scope.CLIENT),
 		ARROW_PARTICLE_LONG_DISTANCE(Category.PARTICLES, "arrow_particle_long_distance", Kind.BOOLEAN,
 				0.0D, 1.0D, 1.0D, 0.0D, Scope.CLIENT),
 		ARROW_PARTICLE_DISTANCE(Category.PARTICLES, "arrow_particle_distance", Kind.INTEGER,
@@ -765,18 +844,18 @@ public final class SummyEnchantmentConfig {
 		// 服务端作用域：是否把其它模组的箭也算作"箭"（两种判定在两端必须一致）
 		ARROW_PARTICLE_OTHER_PROJECTILES(Category.PARTICLES, "arrow_particle_other_projectiles", Kind.BOOLEAN,
 				0.0D, 1.0D, 1.0D, 1.0D),
-		MELEE_PARTICLE(Category.PARTICLES, "melee_particle", Kind.ENUM, 0.0D, 12.0D, 1.0D, 0.0D, Scope.CLIENT),
+		MELEE_PARTICLE(Category.PARTICLES, "melee_particle", Kind.ENUM, 0.0D, 13.0D, 1.0D, 0.0D, Scope.CLIENT),
 		MELEE_SWEEP_PARTICLE(Category.PARTICLES, "melee_sweep_particle", Kind.ENUM,
-				0.0D, 12.0D, 1.0D, 0.0D, Scope.CLIENT),
+				0.0D, 13.0D, 1.0D, 0.0D, Scope.CLIENT),
 		MELEE_PARTICLE_EFFECT(Category.PARTICLES, "melee_particle_effect", Kind.ENUM,
 				0.0D, 2.0D, 1.0D, 1.0D, Scope.CLIENT),
 		// 客户端作用域：出其不意触发时的粒子（类型独立、强度沿用 melee_particle_effect）
 		SURPRISE_PARTICLE(Category.PARTICLES, "surprise_particle", Kind.ENUM,
-				0.0D, 12.0D, 1.0D, 2.0D, Scope.CLIENT),
+				0.0D, 13.0D, 1.0D, 2.0D, Scope.CLIENT),
 		ENABLE_DEATH_PARTICLE(Category.PARTICLES, "enable_death_particle", Kind.BOOLEAN, 0.0D, 1.0D, 1.0D, 1.0D),
 		// 客户端作用域：死亡粒子档位（固定强度，只决定粒子种类）
 		DEATH_PARTICLE(Category.PARTICLES, "death_particle", Kind.ENUM,
-				0.0D, 12.0D, 1.0D, 12.0D, Scope.CLIENT),
+				0.0D, 13.0D, 1.0D, 12.0D, Scope.CLIENT),
 		// 客户端作用域：灵动步伐闪避时的音效档位（每名玩家各自设置，0 = 关闭）
 		NIMBLE_STEPS_SOUND(Category.PARTICLES, "nimble_steps_sound", Kind.ENUM,
 				0.0D, 8.0D, 1.0D, 3.0D, Scope.CLIENT),
