@@ -160,8 +160,11 @@ public final class SummyEnchantmentClient {
 
 	/** 服务端下发的整份配置：只改内存，不写本地文件 */
 	public static void onServerConfig(String json) {
-		SummyEnchantmentConfig.applyRemote(json);
-		usingServerConfig = true;
+		// 集成服务端与客户端共享运行时配置，只接收远程服务器的快照。
+		if (Minecraft.getInstance().getSingleplayerServer() == null) {
+			SummyEnchantmentConfig.applyRemote(json);
+			usingServerConfig = true;
+		}
 	}
 
 	/** 服务端索要粒子偏好：能收到就说明通道通了，直接回报（不做额外探测） */

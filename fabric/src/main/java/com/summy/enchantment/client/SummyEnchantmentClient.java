@@ -100,8 +100,11 @@ public class SummyEnchantmentClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(ConfigSync.ConfigPayload.ID, (payload, context) ->
 				context.client().execute(() -> {
 					String json = payload.json();
-				SummyEnchantmentConfig.applyRemote(json);
-				usingServerConfig = true;
+					// 集成服务端与客户端共享运行时配置，只接收远程服务器的快照。
+					if (context.client().getServer() == null) {
+						SummyEnchantmentConfig.applyRemote(json);
+						usingServerConfig = true;
+					}
 				}));
 
 		// 1.3.7 轻盈：服务端同步"这支箭的等级"（实体 id + 等级），写进客户端表供重力换算

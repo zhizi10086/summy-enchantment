@@ -2,8 +2,10 @@
 
 [更新日志](CHANGELOG.md) · [发布流程](docs/release-process.md) · [1.4.3-fix+1.21.1 Release 说明](docs/releases/1.4.3-fix+1.21.1.md) · [许可证](LICENSE) · [第三方构建依赖](THIRD_PARTY_NOTICES.md)
 
+当前分支候选见 [1.4.5-rc.2+1.21.1](docs/releases/1.4.5-rc.2+1.21.1.md)。
+
 Minecraft **1.21.1** 的附魔与机制改造模组：重做锋利与力量、铁砧改为消耗经验点数，
-新增 32 个附魔（含锋利Plus）、11 组配置页（99 项）与可自定义的粒子特效；可选兼容矛
+新增 32 个附魔（含锋利Plus）、含 99 项设置的六类配置页与可自定义的粒子特效。可选兼容矛
 [Backported Spears](https://www.mcmod.cn/class/23213.html)。作者：**Summy**。
 
 本仓库同时维护 Fabric 与 NeoForge 两份独立源码。Fabric 使用 Yarn 映射，NeoForge 使用

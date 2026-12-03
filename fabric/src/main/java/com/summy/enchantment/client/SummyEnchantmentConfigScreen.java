@@ -1,478 +1,649 @@
 package com.summy.enchantment.client;
 
-import com.summy.enchantment.SummyEnchantment;
 import com.summy.enchantment.config.ArrowParticleStyle;
+import com.summy.enchantment.config.ConfigLayout;
+import com.summy.enchantment.config.ConfigLayout.Group;
+import com.summy.enchantment.config.ConfigLayout.Section;
 import com.summy.enchantment.config.DodgeSoundStyle;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
-import com.summy.enchantment.config.SummyEnchantmentConfig.Category;
 import com.summy.enchantment.config.SummyEnchantmentConfig.Option;
+import com.summy.enchantment.network.ConfigSync;
 import com.summy.enchantment.particle.MeleeParticleLevels;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.ClickableWidget;
 import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.screen.ScreenTexts;
-import net.minecraft.text.OrderedText;
-import net.minecraft.text.MutableText;
+import net.minecraft.client.gui.tooltip.Tooltip;
+import net.minecraft.client.gui.screen.ConfirmScreen;
+import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
-/**
- * 配置界面（Mod Menu → 配置）。
- *
- * <p>按功能域分成 7 个分类：顶部分类标签切换（一行放不下时自动分两行），
- * 下面一屏显示该分类的全部条目（不分页）。
- * 屏幕特别矮时（18px 行高都放不下）才启用滚轮滚动，滚动时只创建可见行的控件，
- * 避免"看不到的控件被点到"。行内控件全部直接注册到 Screen，点击派发可靠。
- */
+/** SE 原生配置页。编辑值在应用前只保留在当前页面。 */
 @Environment(EnvType.CLIENT)
-public class SummyEnchantmentConfigScreen extends Screen {
-	/** 标题下方标签栏的起始高度与行距（标签栏 1 行 48、2 行 70） */
-	private static final int TAB_TOP = 24;
-	private static final int TAB_HEIGHT = 20;
-	private static final int TAB_ROW_GAP = 2;
-	private static final int FOOTER_HEIGHT = 34;
-	private static final int MAX_ROW_WIDTH = 330;
-	private static final int FIELD_WIDTH = 84;
-	private static final int RESET_WIDTH = 50;
-	private static final int GAP = 4;
-	private static final int TOOLTIP_WIDTH = 200;
-	private final Screen parent;
-	private final List<Row> rows = new ArrayList<>();
+public final class SummyEnchantmentConfigScreen extends Screen {
+	private static final int BACKGROUND = 0xFF17151C;
+	private static final int PANEL = 0xFF221E29;
+	private static final int ROW = 0xFF2C2434;
+	private static final int EDGE = 0xFF88748F;
+	private static final int TEXT = 0xFFF4EDF7;
+	private static final int MUTED = 0xFFBDB1C7;
+	private static final int SELECTED = 0xFF49304E;
+	private static final int FOCUS = 0xFFE7A2CD;
+	private static final int AMBER = 0xFFF1C378;
+	private static final int ERROR = 0xFFFFAAAC;
+	private static final int MARGIN = 8;
+	private static final int CONTROL_HEIGHT = 20;
+	private static final String PREFIX = "text.summy_enchantment.config.";
 
-	private Category category = Category.CORE;
-	private Option[] currentOptions = new Option[0];
-	private int firstRow;
-	private int visibleRows = 1;
-	private int rowHeight = 22;
-	private int headerHeight = 48;
-	/** 滑块被拖动过（还没写盘）：关闭界面时兜底保存一次 */
-	private boolean sliderDirty;
+	private final Screen parent;
+	private final Map<Option, Draft> drafts = new EnumMap<>(Option.class);
+	private final List<ClickableWidget> content = new ArrayList<>();
+	private final List<SettingRow> rows = new ArrayList<>();
+	private Section section = Section.GENERAL;
+	private Group group;
+	private Option selected;
+	private String query = "";
+	private Text notice;
+	private boolean saveFailed;
+	private boolean saving;
+	private boolean narrow;
+	private boolean drawer;
+	private int panelX;
+	private int panelWidth;
+	private int first;
+	private int visible;
+	private int total;
+	private int listTop;
+	private int rowHeight;
+	private int listBottom;
+	private TextFieldWidget search;
+	private ThemedButton apply;
+	private ThemedButton discard;
+	private ThemedButton resetAll;
+
 	public SummyEnchantmentConfigScreen(Screen parent) {
-		super(Text.translatable("text.summy_enchantment.config.title"));
+		super(tr("title"));
 		this.parent = parent;
 	}
 
 	@Override
 	protected void init() {
-		this.rows.clear();
-		this.currentOptions = Arrays.stream(Option.values())
-				.filter(option -> option.category() == this.category)
-				.toArray(Option[]::new);
-
-		// 标签栏先算：一行放不下就分两行，并据此决定页头高度（行区从页头下方开始）
-		Category[] categories = Category.values();
-		int tabGap = 4;
-		int[] tabWidths = new int[categories.length];
-		int oneRowWidth = 0;
-		for (int i = 0; i < categories.length; i++) {
-			tabWidths[i] = Math.max(40, this.textRenderer.getWidth(
-					Text.translatable(categories[i].translationKey())) + 8);
-			oneRowWidth += tabWidths[i] + (i == 0 ? 0 : tabGap);
-		}
-		int tabRows = oneRowWidth > this.width - 8 ? 2 : 1;
-		this.headerHeight = TAB_TOP + tabRows * TAB_HEIGHT + (tabRows - 1) * TAB_ROW_GAP + 4;
-
-		// 行高按屏幕高度自适应，保证最常见的 240 逻辑高度下 9 项也能一屏放下
-		this.rowHeight = this.height >= 260 ? 22 : (this.height >= 230 ? 20 : 18);
-		int available = Math.max(this.rowHeight, this.height - this.headerHeight - FOOTER_HEIGHT);
-		this.visibleRows = Math.max(1, available / this.rowHeight);
-		int maxFirst = Math.max(0, this.currentOptions.length - this.visibleRows);
-		this.firstRow = Math.max(0, Math.min(this.firstRow, maxFirst));
-
-		int controlHeight = Math.min(20, this.rowHeight);
-		int rowWidth = Math.min(MAX_ROW_WIDTH, Math.max(200, this.width - 40));
-		int left = this.width / 2 - rowWidth / 2;
-		int resetX = left + rowWidth - RESET_WIDTH;
-		int controlX = resetX - GAP - FIELD_WIDTH;
-
-		for (int i = 0; i < this.visibleRows && this.firstRow + i < this.currentOptions.length; i++) {
-			this.rows.add(new Row(this.currentOptions[this.firstRow + i], left, controlX, resetX,
-					this.headerHeight + i * this.rowHeight, this.rowHeight, controlHeight));
-		}
-
-		// 顶部分类标签（当前分类置灰表示选中；两行时按 4+3 平分）
-		int perRow = tabRows == 1 ? categories.length : (categories.length + 1) / 2;
-		int index = 0;
-		for (int row = 0; row < tabRows; row++) {
-			int count = Math.min(perRow, categories.length - index);
-			int tabsWidth = 0;
-			for (int i = 0; i < count; i++) {
-				tabsWidth += tabWidths[index + i] + (i == 0 ? 0 : tabGap);
-			}
-			int tabX = this.width / 2 - tabsWidth / 2;
-			int tabY = TAB_TOP + row * (TAB_HEIGHT + TAB_ROW_GAP);
-			for (int i = 0; i < count; i++) {
-				Category target = categories[index + i];
-				ButtonWidget tab = ButtonWidget.builder(Text.translatable(target.translationKey()), button -> {
-					this.category = target;
-					this.firstRow = 0;
-					this.clearAndInit();
-				}).dimensions(tabX, tabY, tabWidths[index + i], TAB_HEIGHT).build();
-				tab.active = target != this.category;
-				this.addDrawableChild(tab);
-				tabX += tabWidths[index + i] + tabGap;
-			}
-			index += count;
-		}
-
-		// 底部：重置全部 / 完成
-		int buttonWidth = Math.max(70, (this.width - 20) / 2);
-		int buttonX = this.width / 2 - buttonWidth - 3;
-		int buttonY = this.height - 28;
-		this.addDrawableChild(ButtonWidget.builder(Text.translatable("text.summy_enchantment.config.reset_all"),
-				button -> {
-					SummyEnchantmentConfig.get().resetToDefaults();
-					publishIfNeeded(Option.ARROW_PARTICLE);
-					this.clearAndInit();
-				}).dimensions(buttonX, buttonY, buttonWidth, 20).build());
-		this.addDrawableChild(ButtonWidget.builder(ScreenTexts.DONE, button -> this.close())
-				.dimensions(buttonX + buttonWidth + 6, buttonY, buttonWidth, 20).build());
+		narrow = width < 500;
+		if (!narrow) drawer = false;
+		int clearWidth = Math.max(48, textRenderer.getWidth(tr("clear")) + 10);
+		search = new TextFieldWidget(textRenderer, MARGIN, 25, width - 2 * MARGIN - clearWidth - 5,
+				CONTROL_HEIGHT, tr("search"));
+		search.setMaxLength(96);
+		search.setText(query);
+		search.setPlaceholder(tr("search"));
+		addDrawableChild(search);
+		search.setChangedListener(this::searchChanged);
+		addDrawableChild(button(width - MARGIN - clearWidth, 25, clearWidth, tr("clear"),
+				b -> search.setText(""), false));
+		boolean wrapFooter = width < 360;
+		int footerY = height - 26;
+		int upperY = wrapFooter ? footerY - 23 : footerY;
+		int footerWidth = Math.min(126, (width - 2 * MARGIN - 12) / (wrapFooter ? 2 : 4));
+		listBottom = upperY - 18;
+		addDrawableChild(button(MARGIN, upperY, footerWidth, tr("back"), b -> close(), false));
+		resetAll = addDrawableChild(button(MARGIN + footerWidth + 4, upperY, footerWidth,
+				tr("reset_all"), b -> confirmReset(), false));
+		discard = addDrawableChild(button(width - MARGIN - 2 * footerWidth - 4, footerY, footerWidth,
+				tr("discard"), b -> discardDrafts(), false));
+		apply = addDrawableChild(button(width - MARGIN - footerWidth, footerY, footerWidth,
+				tr("apply"), b -> applyDrafts(), false));
+		apply.primary = true;
+		content.clear();
+		rebuildContent();
 	}
 
-	/** 只有"一屏放不下"时才滚动（正常情况不需要） */
-	@Override
-	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double amount) {
-		int maxFirst = Math.max(0, this.currentOptions.length - this.visibleRows);
-		if (maxFirst > 0 && amount != 0.0D) {
-			int next = Math.max(0, Math.min(maxFirst, this.firstRow - (int) Math.signum(amount)));
-			if (next != this.firstRow) {
-				this.firstRow = next;
-				this.clearAndInit();
-			}
-			return true;
+	private void rebuildContent() {
+		for (ClickableWidget widget : content) {
+			if (getFocused() == widget) setFocused(null);
+			remove(widget);
 		}
-		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, amount);
+		content.clear();
+		rows.clear();
+		panelX = narrow ? MARGIN : 160;
+		panelWidth = width - panelX - MARGIN;
+		listTop = 77;
+		rowHeight = panelWidth < 340 && group != null && !searching() ? 43 : 26;
+		visible = Math.max(1, (listBottom - listTop) / rowHeight);
+		total = 0;
+		if (!narrow) addSections(MARGIN, 51, 144, false);
+		if (narrow) {
+			addContent(button(panelX, 51, 76, tr("categories"), b -> {
+				drawer = !drawer;
+				first = 0;
+				rebuildContent();
+			}, false));
+		}
+		if (narrow && drawer) {
+			addSections(panelX, listTop, panelWidth, true);
+		} else if (searching()) {
+			addSearchResults();
+		} else if (group == null) {
+			List<Group> groups = Arrays.stream(Group.values()).filter(item -> item.section() == section).toList();
+			limitScroll(groups.size());
+			for (int i = first; i < Math.min(total, first + visible); i++) {
+				Group item = groups.get(i);
+				addContent(button(panelX + 5, rowY(i), panelWidth - 15, groupLabel(item),
+						b -> openGroup(item, null), true));
+			}
+		} else {
+			int upWidth = Math.max(64, textRenderer.getWidth(tr("up")) + 12);
+			addContent(button(width - MARGIN - upWidth, 51, upWidth, tr("up"),
+					b -> openSection(section), false));
+			List<Option> options = optionsIn(group);
+			limitScroll(options.size());
+			for (int i = first; i < Math.min(total, first + visible); i++) addRow(options.get(i), rowY(i));
+		}
+		updateButtons();
 	}
 
-	@Override
-	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-		this.renderBackground(context, mouseX, mouseY, delta);
+	private void addSections(int x, int y, int available, boolean columns) {
+		int gap = 4;
+		int span = columns ? (available - gap - 10) / 2 : available - 10;
+		Section[] sections = Section.values();
+		Item[] icons = {Items.ENCHANTED_BOOK, Items.IRON_SWORD, Items.CROSSBOW, Items.SHIELD,
+				Items.EXPERIENCE_BOTTLE, Items.FIREWORK_STAR};
+		for (int i = 0; i < sections.length; i++) {
+			Section item = sections[i];
+			int px = x + 5 + (columns ? (i % 2) * (span + gap) : 0);
+			int py = y + (columns ? i / 2 : i) * 23;
+			ThemedButton entry = button(px, py, span, sectionLabel(item), b -> openSection(item), true);
+			entry.highlight = item == section;
+			entry.icon = new ItemStack(icons[i]);
+			addContent(entry);
+		}
+	}
 
-		for (Row row : this.rows) {
-			int textY = row.y + (row.height - 8) / 2;
-			Text label = Text.translatable(row.option.translationKey());
-			context.drawTextWithShadow(this.textRenderer, label, row.left, textY, 0xFFFFFF);
-			// 枚举型选项（当前只有"箭矢粒子"）在选项名后面用灰字补一句当前档位名
-			String valueName = optionValueName(row.option);
-			if (valueName != null) {
-				int nameX = row.left + this.textRenderer.getWidth(label) + 6;
-				int nameWidth = row.controlX - GAP - nameX;
-				if (nameWidth > 12) {
-					context.drawTextWithShadow(this.textRenderer,
-							Text.literal(this.textRenderer.trimToWidth(valueName, nameWidth)),
-							nameX, textY, 0xAAAAAA);
+	private void openSection(Section target) {
+		clearQuery();
+		section = target;
+		group = null;
+		selected = null;
+		drawer = false;
+		first = 0;
+		rebuildContent();
+	}
+
+	private void openGroup(Group target, Option focus) {
+		clearQuery();
+		section = target.section();
+		group = target;
+		selected = focus;
+		drawer = false;
+		first = focus == null ? 0 : optionsIn(target).indexOf(focus);
+		rebuildContent();
+
+		focusSelectedSetting();
+	}
+
+	private void focusSelectedSetting() {
+		for (SettingRow row : rows) {
+			if (row.option() == selected && row.control().active) {
+				setFocused(row.control());
+				row.control().setFocused(true);
+				return;
+			}
+		}
+	}
+
+	private void clearQuery() {
+		if (query.isEmpty()) return;
+		search.setChangedListener(null);
+		search.setText("");
+		query = "";
+		search.setChangedListener(this::searchChanged);
+	}
+
+	private void searchChanged(String value) {
+		query = value;
+		drawer = false;
+		first = 0;
+		rebuildContent();
+	}
+
+	private void addSearchResults() {
+		String term = query.strip().toLowerCase(Locale.ROOT);
+		List<Option> matches = Arrays.stream(Option.values())
+				.filter(option -> option.key().contains(term)
+						|| label(option).getString().toLowerCase(Locale.ROOT).contains(term))
+				.toList();
+		limitScroll(matches.size());
+		for (int i = first; i < Math.min(total, first + visible); i++) {
+			Option option = matches.get(i);
+			Group target = ConfigLayout.group(option);
+			ThemedButton result = button(panelX + 5, rowY(i), panelWidth - 15, label(option),
+					b -> openGroup(target, option), true);
+			result.setTooltip(Tooltip.of(path(target).copy().append("\n").append(option.key())));
+			addContent(result);
+		}
+	}
+
+	private boolean searching() {
+		return !query.isBlank();
+	}
+
+	private static List<Option> optionsIn(Group group) {
+		return Arrays.stream(Option.values()).filter(option -> ConfigLayout.group(option) == group).toList();
+	}
+
+	private void limitScroll(int count) {
+		total = count;
+		first = Math.max(0, Math.min(first, Math.max(0, total - visible)));
+	}
+
+	private int rowY(int index) {
+		return listTop + (index - first) * rowHeight;
+	}
+
+	private void addRow(Option option, int y) {
+		boolean stacked = rowHeight == 43;
+		int right = panelX + panelWidth - 12;
+		int resetWidth = Math.max(67, Math.max(textRenderer.getWidth(tr("default")), textRenderer.getWidth(tr("reset_one"))) + 8);
+		int resetX = right - resetWidth;
+		int controlWidth = panelWidth < 340 ? 82 : 108;
+		int controlX = resetX - controlWidth - 6;
+		int controlY = y + (stacked ? 17 : 2);
+		ClickableWidget control;
+		if (option.kind() == Option.Kind.BOOLEAN || option.kind() == Option.Kind.ENUM) {
+			control = button(controlX, controlY, controlWidth, valueLabel(option), b -> {
+				double value = currentValue(option);
+				double next = option.kind() == Option.Kind.BOOLEAN ? 1 - value
+						: value >= option.max() ? option.min() : value + 1;
+				stage(option, formatNumber(next), next);
+				b.setMessage(valueLabel(option));
+			}, false);
+		} else {
+			TextFieldWidget editor = new TextFieldWidget(textRenderer, controlX, controlY, controlWidth, CONTROL_HEIGHT, label(option));
+			editor.setMaxLength(20);
+			editor.setText(drafts.containsKey(option) ? drafts.get(option).text() : formatNumber(currentValue(option)));
+			editor.setChangedListener(input -> stage(option, input, numericValue(option, input)));
+			control = editor;
+		}
+		control.active = editable(option);
+		control.setTooltip(Tooltip.of(details(option)));
+		addContent(control);
+		ThemedButton reset = button(resetX, controlY, resetWidth, tr("reset_one"), b -> {
+			stage(option, formatNumber(option.defaultValue()), option.defaultValue());
+			selected = option;
+			rebuildContent();
+		}, false);
+		addContent(reset);
+		rows.add(new SettingRow(option, control, reset, y, stacked ? right : controlX - 13));
+	}
+
+	private void stage(Option option, String input, Double value) {
+		if (!editable(option)) return;
+		if (value != null && same(value, option.get(SummyEnchantmentConfig.get()))) {
+			drafts.remove(option);
+		} else {
+			drafts.put(option, new Draft(input, value));
+		}
+		selected = option;
+		notice = null;
+		saveFailed = false;
+		updateButtons();
+	}
+
+	private void confirmReset() {
+		client.setScreen(new ConfirmScreen(confirmed -> {
+			if (confirmed) {
+				drafts.clear();
+				for (Option option : Option.values()) {
+					if (editable(option) && !same(option.get(SummyEnchantmentConfig.get()), option.defaultValue())) {
+						drafts.put(option, new Draft(formatNumber(option.defaultValue()), option.defaultValue()));
+					}
 				}
+				notice = null;
+				saveFailed = false;
 			}
-			row.syncState();
+			client.setScreen(this);
+		}, tr("reset_confirm_title"), tr(remote() ? "reset_confirm_local" : "reset_confirm_body"),
+				tr("reset_confirm"), tr("cancel")));
+	}
+
+	private void discardDrafts() {
+		drafts.clear();
+		notice = tr("discarded");
+		saveFailed = false;
+		rebuildContent();
+	}
+
+	private void applyDrafts() {
+		Map<Option, Double> edits = new EnumMap<>(Option.class);
+		for (Map.Entry<Option, Draft> entry : drafts.entrySet()) {
+			if (entry.getValue().value() == null || !editable(entry.getKey())) return;
+			edits.put(entry.getKey(), entry.getValue().value());
 		}
+		boolean clientOnly = remote();
+		var server = client.getServer();
+		if (server != null && edits.keySet().stream().anyMatch(option -> !option.clientOnly())) {
+			// 单机玩法配置由集成服务端提交，成功后再广播给联机玩家。
+			apply.active = false;
+			discard.active = false;
+			resetAll.active = false;
+			for (SettingRow row : rows) {
+				row.control().active = false;
+				row.reset().active = false;
+			}
+			saving = true;
+			server.execute(() -> {
+				boolean saved = SummyEnchantmentConfig.commitEdits(edits, false);
+				if (saved) ConfigSync.broadcast(server);
+				client.execute(() -> finishApply(saved, edits));
+			});
+		} else {
+			finishApply(SummyEnchantmentConfig.commitEdits(edits, clientOnly), edits);
+		}
+	}
 
-		super.render(context, mouseX, mouseY, delta);
-
-		for (Row row : this.rows) {
-			if (row.isLabelHovered(mouseX, mouseY)) {
-				List<OrderedText> tooltip = this.textRenderer.wrapLines(
-						buildTooltip(row.option), TOOLTIP_WIDTH);
-				context.drawOrderedTooltip(this.textRenderer, tooltip, mouseX, mouseY);
-				break;
+	private void finishApply(boolean saved, Map<Option, Double> edits) {
+		saving = false;
+		saveFailed = !saved;
+		notice = tr(saved ? "applied" : "save_failed");
+		if (saved) {
+			drafts.clear();
+			if (edits.keySet().stream().anyMatch(Option::clientOnly)) {
+				SummyEnchantmentClient.publishParticlePreference();
 			}
 		}
+		if (client.currentScreen == this) rebuildContent();
+	}
 
-		context.drawCenteredTextWithShadow(this.textRenderer,
-				Text.translatable("text.summy_enchantment.config.title_with_category",
-						Text.translatable(this.category.translationKey())),
-				this.width / 2, 10, 0xFFFFFF);
-
-		if (this.currentOptions.length > this.visibleRows) {
-			context.drawCenteredTextWithShadow(this.textRenderer,
-					Text.translatable("text.summy_enchantment.config.scroll_hint",
-							this.firstRow + 1, Math.max(1, this.currentOptions.length - this.visibleRows + 1)),
-					this.width / 2, this.height - 38, 0x808080);
+	private void updateButtons() {
+		boolean invalid = drafts.values().stream().anyMatch(draft -> draft.value() == null);
+		apply.active = !saving && !invalid && !drafts.isEmpty();
+		discard.active = !saving && !drafts.isEmpty();
+		resetAll.active = !saving && Arrays.stream(Option.values()).anyMatch(o -> editable(o) && !atDefault(o));
+		for (SettingRow row : rows) {
+			Option option = row.option();
+			boolean defaultValue = atDefault(option);
+			row.reset().active = editable(option) && !defaultValue;
+			row.reset().setMessage(tr(defaultValue ? "default" : "reset_one"));
+			row.reset().setTooltip(Tooltip.of(tr("default_value", displayedValue(option, option.defaultValue()))));
 		}
+	}
+
+	private boolean atDefault(Option option) {
+		return !invalid(option) && same(currentValue(option), option.defaultValue());
+	}
+
+	private boolean invalid(Option option) {
+		return drafts.containsKey(option) && drafts.get(option).value() == null;
+	}
+
+	private double currentValue(Option option) {
+		Draft draft = drafts.get(option);
+		return draft != null && draft.value() != null ? draft.value() : option.get(SummyEnchantmentConfig.get());
+	}
+
+	private static Double numericValue(Option option, String text) {
+		try {
+			double value = Double.parseDouble(text);
+			if (!Double.isFinite(value) || value < option.min() || value > option.max()) return null;
+			if (option.kind() == Option.Kind.INTEGER && value != Math.rint(value)) return null;
+			return value;
+		} catch (NumberFormatException ignored) {
+			return null;
+		}
+	}
+
+	private boolean remote() {
+		return client.getNetworkHandler() != null && client.getServer() == null;
+	}
+
+	private boolean editable(Option option) {
+		return !saving && (option.clientOnly() || !remote());
 	}
 
 	@Override
 	public void close() {
-		// 兜底：滑块是"松手才写盘"，若玩家拖到一半直接关界面（或中途切了分类），这里补一次保存
-		if (this.sliderDirty) {
-			SummyEnchantmentConfig.get().save();
-		}
-		if (this.client != null) {
-			this.client.setScreen(this.parent);
+		if (saving) return;
+		if (drawer) {
+			drawer = false;
+			rebuildContent();
+		} else if (drafts.isEmpty()) {
+			client.setScreen(parent);
+		} else {
+			client.setScreen(new ConfirmScreen(discarded -> {
+				if (discarded) drafts.clear();
+				client.setScreen(discarded ? parent : this);
+			}, tr("leave_title"), tr("leave_body"), tr("discard"), tr("cancel")));
 		}
 	}
 
-
-	/** 开关按钮上的文字 */
-	private static Text booleanText(Option option) {
-		boolean enabled = option.getBoolean(SummyEnchantmentConfig.get());
-		return Text.translatable(enabled
-				? "text.summy_enchantment.value.on"
-				: "text.summy_enchantment.value.off");
-	}
-
-	/** 数值显示：整数直接显示，小数去掉多余的 0 */
-	private static String formatValue(Option option, double value) {
-		if (option.kind() == Option.Kind.INTEGER || option.kind() == Option.Kind.ENUM) {
-			return Integer.toString((int) value);
-		}
-		String text = String.format(Locale.ROOT, "%.3f", value);
-		while (text.endsWith("0")) {
-			text = text.substring(0, text.length() - 1);
-		}
-		if (text.endsWith(".")) {
-			text = text.substring(0, text.length() - 1);
-		}
-		return text;
-	}
-
-	/** 是否为"档位项"（界面用滑块，取值 0 ~ max） */
-	private static boolean isEnumOption(Option option) {
-		return option.kind() == Option.Kind.ENUM;
-	}
-
-	/** 档位项的最大档位号 */
-	private static int enumMax(Option option) {
-		return (int) Math.round(option.max());
-	}
-
-	/** 档位对应的名字语言键：粒子、效果强度、闪避音效各有一张表 */
-	private static String enumNameKey(Option option, int index) {
-		if (option == Option.MELEE_PARTICLE_EFFECT) {
-			return MeleeParticleLevels.nameKey(index);
-		}
-		if (option == Option.NIMBLE_STEPS_SOUND) {
-			return DodgeSoundStyle.nameKey(index);
-		}
-		return ArrowParticleStyle.nameKey(index);
-	}
-
-	/** 档位文本（形如 {@code 5 电火花}；强度与音效只显示名字） */
-	private static Text enumLabel(Option option, int index) {
-		Text name = Text.translatable(enumNameKey(option, index));
-		if (option == Option.MELEE_PARTICLE_EFFECT || option == Option.NIMBLE_STEPS_SOUND) {
-			return name;
-		}
-		return Text.literal(index + " ").append(name);
-	}
-
-	/** 档位项的当前档位文本；非档位项返回 null */
-	private static String optionValueName(Option option) {
-		if (!isEnumOption(option)) {
-			return null;
-		}
-		return enumLabel(option, (int) option.get(SummyEnchantmentConfig.get())).getString();
-	}
-
-	/** 悬停说明：选项说明本身；档位项再逐行列出全部档位名，当前档位带"（当前）" */
-	private static Text buildTooltip(Option option) {
-		MutableText tooltip = Text.translatable(option.tooltipKey());
-		if (!isEnumOption(option)) {
-			return tooltip;
-		}
-		int current = (int) option.get(SummyEnchantmentConfig.get());
-		int max = enumMax(option);
-		for (int index = 0; index <= max; index++) {
-			MutableText line = Text.literal(index + " ")
-					.append(Text.translatable(enumNameKey(option, index)));
-			if (index == current) {
-				line.append(Text.translatable("text.summy_enchantment.config.current"));
+	@Override
+	public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+		if (x >= panelX && y >= listTop && y < listBottom && vertical != 0) {
+			int next = Math.max(0, Math.min(first + (vertical < 0 ? 1 : -1), total - visible));
+			if (next != first) {
+				first = next;
+				rebuildContent();
+				return true;
 			}
-			tooltip.append("\n").append(line);
 		}
-		return tooltip;
+		return super.mouseScrolled(x, y, horizontal, vertical);
 	}
 
-	/** 客户端作用域项改动后立刻上报，服务端据此给"我们射出的箭/打出的近战"用上档位 */
-	private static void publishIfNeeded(Option option) {
-		if (!option.clientOnly()) {
-			return;
-		}
-		if (option == Option.ARROW_PARTICLE
-				|| option == Option.ARROW_PARTICLE_LONG_DISTANCE
-				|| option == Option.ARROW_PARTICLE_DISTANCE
-				|| option == Option.MELEE_PARTICLE
-				|| option == Option.MELEE_SWEEP_PARTICLE
-				|| option == Option.MELEE_PARTICLE_EFFECT
-				|| option == Option.SURPRISE_PARTICLE
-				|| option == Option.DEATH_PARTICLE
-				|| option == Option.NIMBLE_STEPS_SOUND) {
-			SummyEnchantmentClient.publishParticlePreference();
-		}
-	}
-
-	/** 输入框允许的字符：数字、负号、小数点（允许中间态，便于连续输入） */
-	private static boolean isNumericInput(String text) {
-		if (text.isEmpty() || text.equals("-") || text.equals(".") || text.equals("-.")) {
-			return true;
-		}
-		return text.matches("-?\\d*\\.?\\d*");
-	}
-
-	/** 一行配置：名称标签 +（输入框或开关）+ 单项重置按钮 */
-	private class Row {
-		private final Option option;
-		private final int left;
-		private final int controlX;
-		private final int y;
-		private final int height;
-		private final ButtonWidget toggleButton;
-		private final TextFieldWidget textField;
-		private final EnumSlider slider;
-		private final ButtonWidget resetButton;
-		/** 点了重置后即使输入框还在编辑，也要立刻把默认值显示出来 */
-		private boolean forceSync;
-
-		Row(Option option, int left, int controlX, int resetX, int y, int height, int controlHeight) {
-			this.option = option;
-			this.left = left;
-			this.controlX = controlX;
-			this.y = y;
-			this.height = height;
-
-			if (option.kind() == Option.Kind.BOOLEAN) {
-				this.textField = null;
-				this.slider = null;
-				this.toggleButton = ButtonWidget.builder(booleanText(option), button -> {
-					SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-					option.set(config, option.getBoolean(config) ? 0.0D : 1.0D);
-					config.save();
-					publishIfNeeded(option);
-					button.setMessage(booleanText(option));
-				}).dimensions(controlX, y, FIELD_WIDTH, controlHeight).build();
-				addDrawableChild(this.toggleButton);
-			} else if (option.kind() == Option.Kind.ENUM) {
-				// 档位项：滑块。拖动时只改内存配置，松手才写盘并上报，避免拖动过程反复 IO
-				this.toggleButton = null;
-				this.textField = null;
-				this.slider = new EnumSlider(option, controlX, y, FIELD_WIDTH, controlHeight);
-				addDrawableChild(this.slider);
-			} else {
-				this.toggleButton = null;
-				this.slider = null;
-				this.textField = new TextFieldWidget(SummyEnchantmentConfigScreen.this.textRenderer,
-						controlX, y, FIELD_WIDTH, controlHeight, Text.translatable(option.translationKey()));
-				this.textField.setTextPredicate(SummyEnchantmentConfigScreen::isNumericInput);
-				this.textField.setMaxLength(10);
-				this.textField.setText(formatValue(option, option.get(SummyEnchantmentConfig.get())));
-				this.textField.setChangedListener(text -> {
-					if (!isNumericInput(text) || text.isEmpty() || text.equals("-") || text.endsWith(".")) {
-						return;
-					}
-					try {
-						SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-						option.set(config, Double.parseDouble(text));
-						config.save();
-						publishIfNeeded(option);
-					} catch (NumberFormatException ignored) {
-						// 解析失败时保持上一个合法值
-					}
-				});
-				addDrawableChild(this.textField);
-			}
-
-			this.resetButton = ButtonWidget.builder(Text.translatable("text.summy_enchantment.config.reset_one"),
-					button -> {
-						SummyEnchantmentConfig.resetOption(this.option);
-						publishIfNeeded(this.option);
-						if (SummyEnchantmentConfig.get().debugLogs) {
-							SummyEnchantment.LOGGER.info("[Summy Enchantment] 单项重置：{} -> {}",
-									this.option.key(), this.option.get(SummyEnchantmentConfig.get()));
-						}
-						this.forceSync = true;
-						this.syncState();
-					}).dimensions(resetX, y, RESET_WIDTH, controlHeight).build();
-			addDrawableChild(this.resetButton);
-		}
-
-		/** 每帧同步：值与默认值相同时禁用本行重置按钮；输入框未编辑时跟随配置值 */
-		private void syncState() {
-			this.resetButton.active = !this.option.isDefault(SummyEnchantmentConfig.get());
-
-			if (this.textField != null && (this.forceSync || !this.textField.isFocused())) {
-				this.forceSync = false;
-				this.textField.setText(formatValue(this.option, this.option.get(SummyEnchantmentConfig.get())));
-			}
-			// 滑块：配置值被"单项重置/重置全部"改动后，把滑块拖回对应档位
-			if (this.slider != null) {
-				int configIndex = (int) this.option.get(SummyEnchantmentConfig.get());
-				if (this.forceSync || this.slider.index() != configIndex) {
-					this.forceSync = false;
-					this.slider.setIndex(configIndex);
+	@Override
+	public boolean mouseClicked(double x, double y, int mouseButton) {
+		if (x >= panelX && x <= panelX + panelWidth && mouseButton == 0) {
+			for (SettingRow row : rows) {
+				if (y >= row.y() && y < row.y() + rowHeight - 2) {
+					selected = row.option();
+					break;
 				}
 			}
 		}
-
-		/** 鼠标是否停在选项名上（用来显示详细说明） */
-		private boolean isLabelHovered(int mouseX, int mouseY) {
-			return mouseY >= this.y && mouseY < this.y + this.height
-					&& mouseX >= this.left && mouseX < this.controlX - GAP;
+		boolean handled = super.mouseClicked(x, y, mouseButton);
+		if (client.currentScreen == this && getFocused() != null && !children().contains(getFocused())) {
+			// 点击切换目录时，原版会把焦点交给已经被移除的结果按钮。
+			setFocused(null);
+			focusSelectedSetting();
 		}
+		return handled;
 	}
 
-	/**
-	 * 档位项用的滑块。
-	 *
-	 * <p>{@code SliderWidget} 自身的 {@code setValue} 是私有的，所以这里补一个
-	 * {@link #setIndex(int)} 供"单项重置 / 重置全部"之后把滑块拖回正确档位。
-	 * 拖动过程中只改内存配置，松手才写盘与上报（避免一路拖动反复写文件、发包）。
-	 */
-	private class EnumSlider extends SliderWidget {
-		private final Option option;
-		private final int max;
+	@Override
+	public void renderBackground(DrawContext graphics, int mouseX, int mouseY, float delta) {
+		// 由 render 在原生控件之前绘制一次，避免 1.21.1 背景模糊再次覆盖文字。
+	}
 
-		EnumSlider(Option option, int x, int y, int width, int height) {
-			super(x, y, width, height, enumLabel(option, (int) option.get(SummyEnchantmentConfig.get())),
-					indexToValue(option, (int) option.get(SummyEnchantmentConfig.get())));
-			this.option = option;
-			this.max = enumMax(option);
+	@Override
+	public void render(DrawContext graphics, int mouseX, int mouseY, float delta) {
+		graphics.fill(0, 0, width, height, BACKGROUND);
+		graphics.fill(MARGIN, 4, width - MARGIN, 5, FOCUS);
+		graphics.drawText(textRenderer, getTitle(), MARGIN, 11, TEXT, false);
+		graphics.fill(panelX, narrow ? 74 : 50, panelX + panelWidth, listBottom + 1, PANEL);
+		if (!narrow) graphics.fill(MARGIN, 50, panelX - 5, listBottom + 1, PANEL);
+		int pathX = panelX + (narrow ? 84 : 6);
+		Text breadcrumb = drawer ? tr("categories") : searching() ? tr("results", total)
+				: group == null ? sectionLabel(section) : path(group);
+		drawClipped(graphics, breadcrumb, pathX, 57, panelX + panelWidth - pathX - (group != null && !searching() && !drawer ? Math.max(64, textRenderer.getWidth(tr("up")) + 12) + 10 : 5), MUTED);
+		if (searching() && total == 0 && !drawer) {
+			graphics.drawText(textRenderer, tr("no_results"), panelX + 7, listTop + 7, MUTED, false);
 		}
-
-		/** 当前档位号 */
-		int index() {
-			return (int) Math.round(this.value * this.max);
-		}
-
-		/** 把滑块拖到指定档位（不会写盘，由调用方的保存/上报逻辑负责） */
-		void setIndex(int index) {
-			this.value = indexToValue(this.option, index);
-			this.applyValue();
-			this.updateMessage();
-		}
-
-		@Override
-		protected void updateMessage() {
-			this.setMessage(enumLabel(this.option, this.index()));
-		}
-
-		@Override
-		protected void applyValue() {
-			// 只写内存：拖动时不需要每帧写盘
-			this.option.set(SummyEnchantmentConfig.get(), this.index());
-			SummyEnchantmentConfigScreen.this.sliderDirty = true;
-		}
-
-		@Override
-		public void onRelease(double mouseX, double mouseY) {
-			super.onRelease(mouseX, mouseY);
-			SummyEnchantmentConfig.get().save();
-			publishIfNeeded(this.option);
-		}
-
-		/** 档位号 → 滑块位置（0~1） */
-		private static double indexToValue(Option option, int index) {
-			int max = enumMax(option);
-			if (max <= 0) {
-				return 0.0D;
+		SettingRow hovered = null;
+		for (SettingRow row : rows) {
+			Option option = row.option();
+			boolean focus = selected == option || row.control().isFocused() || row.reset().isFocused();
+			int start = panelX + 5;
+			int edge = panelX + panelWidth - 9;
+			int end = row.y() + rowHeight - 3;
+			graphics.fill(start, row.y(), edge, end, focus ? FOCUS : ROW);
+			graphics.fill(start + 1, row.y() + 1, edge - 1, end - 1, focus ? SELECTED : ROW);
+			int color = invalid(option) ? ERROR : drafts.containsKey(option) ? AMBER : TEXT;
+			Text name = label(option);
+			String unit = unitKey(option);
+			if (unit != null) name = tr("with_unit", name, tr("unit." + unit));
+			drawClipped(graphics, name, start + 5, row.y() + (rowHeight == 43 ? 4 : 8),
+					row.labelRight() - start - 5, color);
+			if (drafts.containsKey(option)) {
+				graphics.fill(start + 1, row.y() + 2, start + 3, end - 2, color);
 			}
-			return Math.max(0, Math.min(max, index)) / (double) max;
+			if (mouseX >= start && mouseX < row.labelRight() && mouseY >= row.y() && mouseY < end) hovered = row;
+		}
+		if (total > visible) drawScrollbar(graphics);
+		drawFooter(graphics);
+		super.render(graphics, mouseX, mouseY, delta);
+		if (hovered != null) drawDetails(graphics, hovered.option(), mouseX, mouseY);
+	}
+
+	private void drawScrollbar(DrawContext graphics) {
+		int y = listTop;
+		int end = Math.max(y + 1, listBottom - 2);
+		int track = end - y;
+		int thumb = Math.min(track, Math.max(7, track * visible / total));
+		int top = y + (track - thumb) * first / (total - visible);
+		int x = panelX + panelWidth - 5;
+		graphics.fill(x, y, x + 2, end, ROW);
+		graphics.fill(x, top, x + 2, top + thumb, FOCUS);
+	}
+
+	private void drawFooter(DrawContext graphics) {
+		int errors = (int) drafts.values().stream().filter(draft -> draft.value() == null).count();
+		Text text = saving ? tr("saving") : errors > 0 ? tr("invalid_drafts", errors)
+				: !drafts.isEmpty() && !saveFailed ? tr("pending", drafts.size())
+				: notice != null ? notice : tr(remote() ? "remote_mode" : "local_mode");
+		int color = errors > 0 || saveFailed ? ERROR : drafts.isEmpty() ? MUTED : AMBER;
+		drawClipped(graphics, text, MARGIN, listBottom + 5, width - 2 * MARGIN, color);
+	}
+
+	private void drawDetails(DrawContext graphics, Option option, int x, int y) {
+		graphics.drawOrderedTooltip(textRenderer, textRenderer.wrapLines(details(option), Math.max(100, Math.min(250, width - 28))), x, y);
+	}
+
+	private Text details(Option option) {
+		var text = label(option).copy().append("\n").append(Text.translatable(option.tooltipKey()))
+				.append("\n").append(tr("default_value", displayedValue(option, option.defaultValue())))
+				.append("\n").append(tr(option.clientOnly() ? "client_scope" : "server_scope"))
+				.append("\n").append(option.key());
+		if (option.kind() == Option.Kind.DOUBLE || option.kind() == Option.Kind.INTEGER) {
+			text.append("\n").append(tr("range", formatNumber(option.min()), formatNumber(option.max())));
+		}
+		if (drafts.containsKey(option)) text.append("\n").append(tr("pending_one"));
+		return text;
+	}
+
+	private Text valueLabel(Option option) {
+		return displayedValue(option, currentValue(option));
+	}
+
+	private static Text displayedValue(Option option, double value) {
+		if (option.kind() == Option.Kind.BOOLEAN) {
+			return Text.translatable(value >= 0.5 ? "text.summy_enchantment.value.on"
+					: "text.summy_enchantment.value.off");
+		}
+		if (option.kind() != Option.Kind.ENUM) return Text.literal(formatNumber(value));
+		int index = (int) value;
+		if (option == Option.MELEE_PARTICLE_EFFECT) return Text.translatable(MeleeParticleLevels.nameKey(index));
+		if (option == Option.NIMBLE_STEPS_SOUND) return Text.translatable(DodgeSoundStyle.nameKey(index));
+		return Text.literal(index + " ").append(Text.translatable(ArrowParticleStyle.nameKey(index)));
+	}
+
+	private static String unitKey(Option option) {
+		String key = option.key();
+		if (key.contains("_seconds")) return "seconds";
+		if (key.endsWith("_per_tick")) return "per_tick";
+		if (key.endsWith("_ticks")) return "ticks";
+		if (key.endsWith("_degrees")) return "degrees";
+		if ((key.endsWith("_distance") && option.kind() == Option.Kind.INTEGER) || key.endsWith("_radius")) return "blocks";
+		if (key.equals("anvil_max_cost_level")) return "levels";
+		if (key.endsWith("_stacks")) return "stacks";
+		return null;
+	}
+
+	private static String formatNumber(double value) {
+		return java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+	}
+
+	private static boolean same(double first, double second) {
+		return first == second;
+	}
+
+	private void drawClipped(DrawContext graphics, Text text, int x, int y, int max, int color) {
+		if (max < 8) return;
+		String value = text.getString();
+		if (textRenderer.getWidth(value) > max) value = textRenderer.trimToWidth(value, max - textRenderer.getWidth("…")) + "…";
+		graphics.drawText(textRenderer, value, x, y, color, false);
+	}
+
+	private void addContent(ClickableWidget widget) {
+		content.add(widget);
+		addDrawableChild(widget);
+	}
+
+	private ThemedButton button(int x, int y, int w, Text text, ButtonWidget.PressAction action, boolean left) {
+		return new ThemedButton(x, y, w, text, action, left);
+	}
+
+	private static Text tr(String key, Object... args) {
+		return Text.translatable(PREFIX + key, args);
+	}
+
+	private static Text label(Option option) {
+		return Text.translatable(option.translationKey());
+	}
+
+	private static Text sectionLabel(Section section) {
+		return tr("section." + section.key());
+	}
+
+	private static Text groupLabel(Group group) {
+		return tr("group." + group.key());
+	}
+
+	private static Text path(Group group) {
+		return tr("path", sectionLabel(group.section()), groupLabel(group));
+	}
+
+	private record Draft(String text, Double value) {
+	}
+
+	private record SettingRow(Option option, ClickableWidget control, ThemedButton reset, int y, int labelRight) {
+	}
+
+	private final class ThemedButton extends ButtonWidget {
+		private final boolean left;
+		private boolean highlight;
+		private boolean primary;
+		private ItemStack icon = ItemStack.EMPTY;
+
+		private ThemedButton(int x, int y, int width, Text text, PressAction action, boolean left) {
+			super(x, y, width, CONTROL_HEIGHT, text, action, DEFAULT_NARRATION_SUPPLIER);
+			this.left = left;
+		}
+
+		@Override
+		protected void renderWidget(DrawContext graphics, int mouseX, int mouseY, float delta) {
+			int x = getX();
+			int y = getY();
+			boolean focused = highlight || active && (isHovered() || isFocused());
+			boolean emphasis = active && primary;
+			int fill = emphasis ? FOCUS : focused ? SELECTED : ROW;
+			int color = emphasis ? BACKGROUND : active ? TEXT : MUTED;
+			graphics.fill(x, y, x + getWidth(), y + getHeight(), focused || emphasis ? FOCUS : EDGE);
+			graphics.fill(x + 1, y + 1, x + getWidth() - 1, y + getHeight() - 1, fill);
+			int padding = icon.isEmpty() ? 5 : 23;
+			if (!icon.isEmpty()) graphics.drawItem(icon, x + 3, y + 2);
+			int measured = Math.min(textRenderer.getWidth(getMessage()), getWidth() - padding - 5);
+			int offset = left ? padding : Math.max(padding, (getWidth() - measured) / 2);
+			drawClipped(graphics, getMessage(), x + offset, y + 6, getWidth() - offset - 4, color);
 		}
 	}
 }

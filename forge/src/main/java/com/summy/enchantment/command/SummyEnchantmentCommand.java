@@ -18,6 +18,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Component;
 
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 原版命令接口：不装 Mod Menu 也能开关改动、调整数值。
@@ -113,9 +114,11 @@ public final class SummyEnchantmentCommand {
 
 	/** 修改一项并保存 */
 	private static int apply(CommandSourceStack source, Option option, double value) {
+		if (!SummyEnchantmentConfig.commitEdits(Map.of(option, value), false)) {
+			source.sendFailure(Component.translatable("commands.summy_enchantment.config_write_failed"));
+			return 0;
+		}
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		option.set(config, value);
-		config.save();
 		source.sendSuccess(() -> Component.translatable("commands.summy_enchantment.set",
 				Component.translatable(option.translationKey()), describe(option, config)), true);
 		if (AnvilCostCompat.isApothicEnchantingLoaded()
@@ -130,7 +133,10 @@ public final class SummyEnchantmentCommand {
 
 	/** 恢复默认值 */
 	private static int reset(CommandSourceStack source) {
-		SummyEnchantmentConfig.get().resetToDefaults();
+		if (!SummyEnchantmentConfig.resetAndSave()) {
+			source.sendFailure(Component.translatable("commands.summy_enchantment.config_write_failed"));
+			return 0;
+		}
 		source.sendSuccess(() -> Component.translatable("commands.summy_enchantment.reset"), true);
 		ConfigSync.broadcast(source.getServer());
 		return 1;
