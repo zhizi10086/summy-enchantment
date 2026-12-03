@@ -5,14 +5,19 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
 import com.summy.enchantment.SummyEnchantment;
+import com.summy.enchantment.config.ConfigLayout.Group;
 import net.fabricmc.loader.api.FabricLoader;
 
-import java.io.Reader;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import java.util.Map;
 
 /**
  * 运行时配置（config/summy_enchantment.json）。
@@ -23,6 +28,7 @@ import java.nio.file.Path;
 public final class SummyEnchantmentConfig {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final String FILE_NAME = "summy_enchantment.json";
+	private static final String BACKUP_SUFFIX = ".before-layout-1.4.5";
 
 	// 两个隐藏项：不在界面/命令中暴露（避免玩家乱调），但保留在文件里供管理员编辑
 	private static final String KEY_SHARPNESS_MAX_LEVEL = "sharpness_max_level";
@@ -30,6 +36,10 @@ public final class SummyEnchantmentConfig {
 
 	/** 客户端线程（配置同步/配置页）与服务端线程都会读写，声明为 volatile 保证可见性 */
 	private static volatile SummyEnchantmentConfig instance = new SummyEnchantmentConfig();
+	// ?????????????????
+	private static SummyEnchantmentConfig local = new SummyEnchantmentConfig();
+	private static boolean usingRemote;
+	private static boolean canWrite = true;
 
 	// ---------------- 铁砧 ----------------
 	/** 铁砧改为消耗经验点数并移除"过于昂贵" */
@@ -287,156 +297,336 @@ public final class SummyEnchantmentConfig {
 		return instance;
 	}
 
-	/** 读取配置文件；缺失字段用默认值补齐并回写，非法值会被夹到范围内 */
-	public static void load() {
+	/** 启动或断开远程服务器时加载本地文件，旧布局迁移前保留原件。 */
+	public static synchronized void load() {
 		Path path = configPath();
 		SummyEnchantmentConfig fresh = new SummyEnchantmentConfig();
+		byte[] original = null;
+		boolean backupNeeded = false;
+		boolean readable = true;
 
-		if (Files.exists(path)) {
-			try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-				fresh.applyJson(JsonParser.parseReader(reader).getAsJsonObject(), false);
-			} catch (Exception e) {
-				SummyEnchantment.LOGGER.warn("[Summy Enchantment] 配置读取失败，改用默认值：{}", e.toString());
+		if (!Files.notExists(path)) {
+			try {
+				original = Files.readAllBytes(path);
+			} catch (IOException e) {
+				readable = false;
+				SummyEnchantment.LOGGER.warn("[Summy Enchantment] 无法读取本地配置，保留原文件：{}", e.toString());
+			}
+			if (original != null) {
+				try {
+					JsonObject json = JsonParser.parseString(new String(original, StandardCharsets.UTF_8))
+							.getAsJsonObject();
+					fresh.readDisk(json);
+					backupNeeded = hasLegacyKeys(json);
+				} catch (RuntimeException e) {
+					backupNeeded = true;
+					SummyEnchantment.LOGGER.warn("[Summy Enchantment] 本地配置无法解析，准备备份后恢复默认值：{}", e.toString());
+				}
 			}
 		}
 
 		instance = fresh;
-		instance.save();
+		local = copyOf(fresh);
+		usingRemote = false;
+		canWrite = readable;
+		if (!readable) {
+			return;
+		}
+		byte[] normalized = fresh.diskBytes();
+		if (Arrays.equals(original, normalized)) {
+			return;
+		}
+		try {
+			if (backupNeeded) {
+				backupOriginal(path, original);
+			}
+		} catch (IOException e) {
+			canWrite = false;
+			SummyEnchantment.LOGGER.warn("[Summy Enchantment] 无法备份旧配置，保留原文件：{}", e.toString());
+			return;
+		}
+		writeDisk(path, normalized);
 	}
 
-	/** 把当前配置写入磁盘 */
+	/** 按旧接口保存当前配置。远程会话的规则始终只保留在内存。 */
 	public void save() {
-		Path path = configPath();
-		try {
-			Files.createDirectories(path.getParent());
-			Files.writeString(path, GSON.toJson(toJsonObject(false)), StandardCharsets.UTF_8);
-		} catch (Exception e) {
-			SummyEnchantment.LOGGER.warn("[Summy Enchantment] 配置写入失败：{}", e.toString());
+		synchronized (SummyEnchantmentConfig.class) {
+			if (this != instance) {
+				return;
+			}
+			SummyEnchantmentConfig persisted = copyOf(usingRemote ? local : this);
+			if (usingRemote) {
+				copyClientOptions(this, persisted);
+			}
+			if (canWrite && writeDisk(configPath(), persisted.diskBytes())) {
+				local = persisted;
+			}
 		}
 	}
 
-	/** 当前配置序列化为 JSON 字符串（服务端同步给客户端用；不含客户端作用域项） */
-	public String toJsonString() {
-		return GSON.toJson(toJsonObject(true));
+	/** 批量校验并保存草稿，落盘后才发布运行时值。 */
+	public static synchronized boolean commitEdits(Map<Option, Double> edits, boolean clientOnly) {
+		boolean limitToClient = clientOnly || usingRemote;
+		for (var edit : edits.entrySet()) {
+			Option option = edit.getKey();
+			Double value = edit.getValue();
+			if (option == null || value == null || (limitToClient && !option.clientOnly())
+					|| !valid(option, value)) {
+				return false;
+			}
+		}
+		if (edits.isEmpty()) {
+			return true;
+		}
+		SummyEnchantmentConfig persisted = copyOf(usingRemote ? local : instance);
+		edits.forEach((option, value) -> option.set(persisted, value));
+		if (!canWrite || !writeEdits(persisted, edits)) {
+			return false;
+		}
+		local = persisted;
+		if (usingRemote) {
+			SummyEnchantmentConfig active = copyOf(instance);
+			copyClientOptions(persisted, active);
+			instance = active;
+		} else {
+			instance = copyOf(persisted);
+		}
+		return true;
 	}
 
-	/**
-	 * 组装 JSON（界面/命令/同步共用同一套字段）。
-	 *
-	 * @param forSync true = 用于服务端→客户端同步（跳过客户端作用域项，让每名玩家保留自己的设置）
-	 */
-	private JsonObject toJsonObject(boolean forSync) {
+	/** 网络继续使用平铺的叶子键，省略客户端偏好。 */
+	public String toJsonString() {
 		JsonObject json = new JsonObject();
 		for (Option option : Option.values()) {
-			if (forSync && option.clientOnly()) {
-				continue;
-			}
-			switch (option.kind()) {
-				case BOOLEAN -> json.addProperty(option.key(), option.get(this) >= 0.5D);
-				case DOUBLE -> json.addProperty(option.key(), option.get(this));
-				case INTEGER, ENUM -> json.addProperty(option.key(), (int) option.get(this));
+			if (!option.clientOnly()) {
+				writeOption(json, option);
 			}
 		}
 		json.addProperty(KEY_SHARPNESS_MAX_LEVEL, sharpnessMaxLevel);
 		json.addProperty(KEY_PROTECTION_MAX_LEVEL, protectionMaxLevel);
-		return json;
+		return GSON.toJson(json);
 	}
 
-	/**
-	 * 应用服务端同步过来的配置：只改内存、不覆盖本地文件，且保留客户端作用域项的本地值。
-	 *
-	 * <p>这样联机时服务端配置不会覆盖玩家自己的"箭矢粒子"一类的本地设置。
-	 */
-	public static void applyRemote(String json) {
+	/** 只替换当前连接的运行时规则，保持本地文件及客户端偏好。 */
+	public static synchronized void applyRemote(String data) {
 		try {
-			SummyEnchantmentConfig target = new SummyEnchantmentConfig();
-			target.applyJson(JsonParser.parseString(json).getAsJsonObject(), true);
-			// 客户端作用域项沿用本地（当前内存）的值
+			JsonObject json = JsonParser.parseString(data).getAsJsonObject();
+			SummyEnchantmentConfig remote = new SummyEnchantmentConfig();
 			for (Option option : Option.values()) {
-				if (option.clientOnly()) {
-					option.set(target, option.get(instance));
+				if (!option.clientOnly()) {
+					Double value = readNumber(json.get(option.key()));
+					if (value != null) {
+						option.set(remote, value);
+					}
 				}
 			}
-			instance = target;
+			remote.sharpnessMaxLevel = hiddenLevel(json, Group.SHARPNESS, KEY_SHARPNESS_MAX_LEVEL, false);
+			remote.protectionMaxLevel = hiddenLevel(json, Group.PROTECTION, KEY_PROTECTION_MAX_LEVEL, false);
+			copyClientOptions(local, remote);
+			usingRemote = true;
+			instance = remote;
 			SummyEnchantment.LOGGER.info("[Summy Enchantment] 已同步服务端配置");
-		} catch (Exception e) {
+		} catch (RuntimeException e) {
 			SummyEnchantment.LOGGER.warn("[Summy Enchantment] 服务端配置同步失败：{}", e.toString());
 		}
 	}
 
-	/**
-	 * 从 JSON 读取全部字段。
-	 *
-	 * <p>逐个字段容错：某个字段写坏了只跳过它并保留默认值；布尔 true/false 也能正确读成 1/0。
-	 *
-	 * @param fromRemote true = 来自服务端同步（跳过客户端作用域项）
-	 */
-	private void applyJson(JsonObject json, boolean fromRemote) {
+	private byte[] diskBytes() {
+		JsonObject root = new JsonObject();
+		for (ConfigLayout.Section section : ConfigLayout.Section.values()) {
+			root.add(section.key(), new JsonObject());
+		}
+		for (Group group : Group.values()) {
+			root.getAsJsonObject(group.section().key()).add(group.key(), new JsonObject());
+		}
 		for (Option option : Option.values()) {
-			if (fromRemote && option.clientOnly()) {
-				continue;
+			writeOption(groupObject(root, ConfigLayout.group(option)), option);
+		}
+		groupObject(root, Group.SHARPNESS).addProperty(KEY_SHARPNESS_MAX_LEVEL, sharpnessMaxLevel);
+		groupObject(root, Group.PROTECTION).addProperty(KEY_PROTECTION_MAX_LEVEL, protectionMaxLevel);
+		return GSON.toJson(root).getBytes(StandardCharsets.UTF_8);
+	}
+
+	private void writeOption(JsonObject json, Option option) {
+		double value = option.get(this);
+		switch (option.kind()) {
+			case BOOLEAN -> json.addProperty(option.key(), value >= 0.5D);
+			case DOUBLE -> json.addProperty(option.key(), value);
+			case INTEGER, ENUM -> json.addProperty(option.key(), (int) value);
+		}
+	}
+
+	private void readDisk(JsonObject json) {
+		for (Option option : Option.values()) {
+			JsonObject group = groupObject(json, ConfigLayout.group(option));
+			Double value = group == null ? null : readNumber(group.get(option.key()));
+			if (value == null || !valid(option, value)) {
+				Double legacy = readNumber(json.get(option.key()));
+				if (legacy != null) {
+					value = legacy;
+				}
 			}
-			JsonElement element = json.get(option.key());
-			if (element == null || !element.isJsonPrimitive()) {
-				continue;
+			if (value != null) {
+				option.set(this, value);
 			}
-			try {
-				option.set(this, readNumber(element.getAsJsonPrimitive()));
-			} catch (Exception e) {
-				SummyEnchantment.LOGGER.warn("[Summy Enchantment] 选项 {} 的值无法解析，保持默认：{}",
-						option.key(), element);
+		}
+		sharpnessMaxLevel = hiddenLevel(json, Group.SHARPNESS, KEY_SHARPNESS_MAX_LEVEL, true);
+		protectionMaxLevel = hiddenLevel(json, Group.PROTECTION, KEY_PROTECTION_MAX_LEVEL, true);
+	}
+
+	private static JsonObject groupObject(JsonObject root, Group group) {
+		JsonElement section = root.get(group.section().key());
+		if (section == null || !section.isJsonObject()) {
+			return null;
+		}
+		JsonElement value = section.getAsJsonObject().get(group.key());
+		return value != null && value.isJsonObject() ? value.getAsJsonObject() : null;
+	}
+
+	private static boolean hasLegacyKeys(JsonObject json) {
+		if (json.has(KEY_SHARPNESS_MAX_LEVEL) || json.has(KEY_PROTECTION_MAX_LEVEL)) {
+			return true;
+		}
+		for (Option option : Option.values()) {
+			if (json.has(option.key())) {
+				return true;
 			}
+		}
+		return false;
+	}
+
+	private static boolean valid(Option option, double value) {
+		return Double.isFinite(value) && value >= option.min() && value <= option.max()
+				&& (option.kind() == Option.Kind.DOUBLE || value == Math.rint(value));
+	}
+
+	/** 兼容旧文件曾允许的布尔、数字和数字字符串。 */
+	private static Double readNumber(JsonElement element) {
+		if (element == null || !element.isJsonPrimitive()) {
+			return null;
 		}
 		try {
-			readHiddenOptions(json);
-		} catch (Exception e) {
-			SummyEnchantment.LOGGER.warn("[Summy Enchantment] 隐藏项解析失败：{}", e.toString());
+			String text = element.getAsString().trim();
+			double value = text.equalsIgnoreCase("true") ? 1.0D
+					: text.equalsIgnoreCase("false") ? 0.0D : Double.parseDouble(text);
+			return Double.isFinite(value) ? value : null;
+		} catch (NumberFormatException e) {
+			return null;
 		}
 	}
 
-	/** JSON 标量 → 内部统一的 double：布尔 1/0，数字直接取，字符串做容错 */
-	private static double readNumber(JsonPrimitive primitive) {
-		if (primitive.isBoolean()) {
-			return primitive.getAsBoolean() ? 1.0D : 0.0D;
+	private static int hiddenLevel(JsonObject json, Group group, String key, boolean fromDisk) {
+		JsonObject nested = fromDisk ? groupObject(json, group) : null;
+		Double value = nested == null ? null : readNumber(nested.get(key));
+		if (value != null && value == Math.rint(value) && value >= 1.0D && value <= 10.0D) {
+			return value.intValue();
 		}
-		if (primitive.isNumber()) {
-			return primitive.getAsDouble();
+		Double legacy = readNumber(json.get(key));
+		if (legacy != null) {
+			value = legacy;
 		}
-		String text = primitive.getAsString().trim();
-		if (text.equalsIgnoreCase("true")) {
-			return 1.0D;
-		}
-		if (text.equalsIgnoreCase("false")) {
-			return 0.0D;
-		}
-		return Double.parseDouble(text);
+		return value == null ? 5 : (int) Math.max(1.0D, Math.min(10.0D, value));
 	}
 
-	/** 读取两个隐藏项（1~10，越界直接夹紧） */
-	private void readHiddenOptions(JsonObject json) {
-		if (json.has(KEY_SHARPNESS_MAX_LEVEL) && json.get(KEY_SHARPNESS_MAX_LEVEL).isJsonPrimitive()) {
-			sharpnessMaxLevel = Math.max(1, Math.min(10, json.get(KEY_SHARPNESS_MAX_LEVEL).getAsInt()));
-		}
-		if (json.has(KEY_PROTECTION_MAX_LEVEL) && json.get(KEY_PROTECTION_MAX_LEVEL).isJsonPrimitive()) {
-			protectionMaxLevel = Math.max(1, Math.min(10, json.get(KEY_PROTECTION_MAX_LEVEL).getAsInt()));
-		}
-	}
-
-	/** 把某一项恢复为默认值并保存（单项重置按钮调用） */
-	public static void resetOption(Option option) {
-		option.set(instance, option.defaultValue());
-		instance.save();
-	}
-
-	/** 恢复默认值并保存 */
-	public void resetToDefaults() {
-		SummyEnchantmentConfig defaults = new SummyEnchantmentConfig();
+	private static SummyEnchantmentConfig copyOf(SummyEnchantmentConfig source) {
+		SummyEnchantmentConfig copy = new SummyEnchantmentConfig();
 		for (Option option : Option.values()) {
-			option.set(this, option.defaultValue());
+			option.set(copy, option.get(source));
 		}
-		sharpnessMaxLevel = defaults.sharpnessMaxLevel;
-		protectionMaxLevel = defaults.protectionMaxLevel;
-		save();
+		copy.sharpnessMaxLevel = source.sharpnessMaxLevel;
+		copy.protectionMaxLevel = source.protectionMaxLevel;
+		return copy;
+	}
+
+	private static void copyClientOptions(SummyEnchantmentConfig source, SummyEnchantmentConfig target) {
+		for (Option option : Option.values()) {
+			if (option.clientOnly()) {
+				option.set(target, option.get(source));
+			}
+		}
+	}
+
+	private static void backupOriginal(Path path, byte[] original) throws IOException {
+		for (int attempt = 1; ; attempt++) {
+			String suffix = attempt == 1 ? "" : "." + attempt;
+			Path backup = path.resolveSibling(path.getFileName() + BACKUP_SUFFIX + suffix + ".bak");
+			try {
+				Files.write(backup, original, StandardOpenOption.CREATE_NEW);
+				return;
+			} catch (FileAlreadyExistsException e) {
+				if (Arrays.equals(Files.readAllBytes(backup), original)) {
+					return;
+				}
+			}
+		}
+	}
+
+	private static boolean writeEdits(SummyEnchantmentConfig persisted, Map<Option, Double> edits) {
+		Path path = configPath();
+		try {
+			if (Files.notExists(path)) {
+				return writeDisk(path, persisted.diskBytes());
+			}
+			JsonObject root = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
+			for (Option option : edits.keySet()) {
+				JsonObject group = groupObject(root, ConfigLayout.group(option));
+				if (group == null) {
+					SummyEnchantment.LOGGER.warn("[Summy Enchantment] 配置目录在编辑期间发生变化，保留原文件：{}",
+							ConfigLayout.group(option).key());
+					return false;
+				}
+				persisted.writeOption(group, option);
+			}
+			return writeDisk(path, GSON.toJson(root).getBytes(StandardCharsets.UTF_8));
+		} catch (IOException | RuntimeException e) {
+			SummyEnchantment.LOGGER.warn("[Summy Enchantment] 无法合并配置更改，保留原文件：{}", e.toString());
+			return false;
+		}
+	}
+
+	private static boolean writeDisk(Path path, byte[] data) {
+		Path temporary = null;
+		try {
+			Files.createDirectories(path.getParent());
+			temporary = Files.createTempFile(path.getParent(), path.getFileName() + ".", ".tmp");
+			Files.write(temporary, data);
+			Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			return true;
+		} catch (IOException e) {
+			SummyEnchantment.LOGGER.warn("[Summy Enchantment] 配置写入失败：{}", e.toString());
+			return false;
+		} finally {
+			if (temporary != null) {
+				try {
+					Files.deleteIfExists(temporary);
+				} catch (IOException e) {
+					SummyEnchantment.LOGGER.warn("[Summy Enchantment] 无法清理配置临时文件：{}", e.toString());
+				}
+			}
+		}
+	}
+
+	/** 旧单项恢复入口继续按作用域持久化。 */
+	public static void resetOption(Option option) {
+		commitEdits(Map.of(option, option.defaultValue()), option.clientOnly());
+	}
+
+	/** 旧接口和管理员指令允许重置文件专用项。 */
+	public void resetToDefaults() {
+		resetAndSave();
+	}
+
+	public static synchronized boolean resetAndSave() {
+		if (usingRemote || !canWrite) {
+			return false;
+		}
+		SummyEnchantmentConfig defaults = new SummyEnchantmentConfig();
+		if (!writeDisk(configPath(), defaults.diskBytes())) {
+			return false;
+		}
+		local = copyOf(defaults);
+		instance = defaults;
+		return true;
 	}
 
 	private static Path configPath() {
@@ -447,7 +637,7 @@ public final class SummyEnchantmentConfig {
 	 * 配置项定义表：图形界面与命令都遍历这份表。
 	 * 构造参数依次为：键名、类型、最小值、最大值、步长、默认值。
 	 */
-	/** 配置分组：界面按它分成 9 个分类页（枚举顺序 = 标签顺序，标签栏两行 5+4） */
+	/** 管理员状态命令沿用的分类。配置文件和页面使用 ConfigLayout。 */
 	public enum Category {
 		CORE("core"),
 		VANILLA_ENCHANTMENTS("vanilla_enchantments"),

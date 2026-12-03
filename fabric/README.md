@@ -1,6 +1,6 @@
 # Summy Enchantment
 
-Minecraft **1.20.1** / Fabric 的附魔与机制改造模组：重做锋利与力量、铁砧改消耗经验点数，新增 32 个附魔（含锋利Plus）与 11 组配置页；并可选兼容矛 [Backported Spears](https://www.mcmod.cn/class/23213.html) 1.4.7 与 1.5.0+。作者：**Summy**。
+Minecraft **1.20.1** / Fabric 的附魔与机制改造模组：重做锋利与力量、铁砧改消耗经验点数，新增 32 个附魔（含锋利Plus）与含 99 项设置的六类配置页；并可选兼容矛 [Backported Spears](https://www.mcmod.cn/class/23213.html) 1.4.7 与 1.5.0+。作者：**Summy**。
 
 > 📖 **全附魔总表（32 个附魔的公式、目标、互斥、配置键、边界与机制附录）见 [docs/enchantments.md](../docs/enchantments.md)**
 >
@@ -296,31 +296,32 @@ Summy Reliquary: Apocrypha 的 `summy-reliquary-apocrypha:apoptosis_element`（�
 
 ## 配置
 
-共 **99 项**（开关 + 主数值 + 档位），按功能域分成 **11 组**：**核心机制 8 / 原版改动 5 / 武器附魔 12 / 弓弩与箭矢 12 / 生存与治疗 12 / 战斗状态 7 / 防御与耐久 7 / 食物与采集 7 / 粒子与特效 12 / 箭矢特性 8 / 赋能 9**。Mod Menu 图形页用顶部分类标签切换（标签一行放不下时自动分两行），一屏显示该组全部条目（不分页；窗口极矮时才启用滚轮滚动），底部是"重置全部 / 完成"。另有 2 个隐藏项（`sharpness_max_level`、`protection_max_level`）**只在配置文件里可改**，不出现在图形页与命令里。
+从 Mod Menu 的 Summy Enchantment 条目打开配置页。宽屏左侧显示一级分类，窄屏使用分类抽屉。可按显示名称或配置键搜索并跳到设置。设置行显示默认状态，说明、默认值和有效范围可在悬停时查看。
 
-其中 **9 项是"客户端作用域"项**（`arrow_particle`、`arrow_particle_long_distance`、`arrow_particle_distance`、`melee_particle`、`melee_sweep_particle`、`melee_particle_effect`、`surprise_particle`、`death_particle`、`nimble_steps_sound`）：服务端不会同步它们、命令里也不提供，每名玩家在自己的配置页里各选各的；射出的箭/打出的近战会把攻击者的档位带给其他人看（详见 1.2.4 / 1.2.5 / 1.2.6 / 1.3.1 各节）。
+编辑、单项恢复默认和确认恢复全部默认都会先存为草稿。点击「应用更改」才会生效并写入配置。远程联机时可编辑 9 项本地粒子及音效偏好，服务端规则显示服务器的值并设为只读。单机和专服读取各自实例的配置文件。
 
-三种改法：Mod Menu 图形页、游戏内命令、直接编辑 `config/summy_enchantment.json`。
+页面和 `config/summy_enchantment.json` 共用六个一级分类。文件内按一级分类、子分类和原配置键保存。
 
+| 一级分类 | JSON 键 | 可见项 | 子分类 |
+| --- | --- | ---: | --- |
+| 通用与规则 | `general` | 7 | 铁砧费用、锋利 Plus、保护、附魔组合、调试日志 |
+| 近战与战斗 | `combat` | 32 | 近战武器附魔、力量 Plus、三叉戟规则、藏剑与电刀、战斗状态 |
+| 远程与箭矢 | `ranged` | 21 | 弓弩互通、散布与药水箭、射击附魔、箭矢特性 |
+| 防护与生存 | `survival` | 18 | 护盾与生命、灵魂加护与恶咒、护甲与减伤、移动与闪避 |
+| 采集与养护 | `utility` | 9 | 进食、熔炼与经验、装备修补 |
+| 粒子与音效 | `presentation` | 12 | 本地特效偏好、服务端特效规则 |
+
+首次读取旧版平铺 JSON 时，SE 会保留原文件的 `summy_enchantment.json.before-layout-1.4.5.bak` 备份，再写入嵌套结构。混用新旧路径时，优先采用有效的新路径值。直接读写 JSON 的脚本需要改用嵌套路径，例如 `general.anvil.anvil_max_cost_level`。若回退到使用旧格式的版本，请使用旧格式备份。两个仅限文件的上限键为 `general.sharpness.sharpness_max_level` 与 `general.protection.protection_max_level`。
+
+服务端命令需要 OP 权限等级 2。命令继续使用原配置键，短别名为 `/se`。
+
+```text
+/summyenchantment status                          查看服务器规则
+/summyenchantment set anvil_max_cost_level 40      修改并立即保存
+/summyenchantment reset                           恢复本实例配置的默认值
 ```
-/summyenchantment status              查看全部配置
-/summyenchantment set <键> <值>       修改并立即保存
-/summyenchantment reset               恢复默认
-```
 
-短别名 `/se`。每行都有"单项重置"（值等于默认时自动变灰）与悬停详细说明；联机时客户端自动同步服务端配置（只改内存，退出后恢复本地配置）。
-
-全部键按组列出（括号里是默认值；等价于 `/se status` 的输出内容）：
-
-- **核心机制**：`enable_anvil_xp_cost`、`anvil_max_cost_level`(**30**)、`enable_custom_sharpness`、`sharpness_damage_per_level`(1.5)、`enable_strength_rework`、`strength_multiplier_per_level`(**0.5**)、`apply_strength_to_mobs`。
-- **原版改动**：`enable_protection_level_5`、`enable_impaling_bedrock_rule`、`enable_infinity_mending`、`enable_crossbow_compat`、`enable_loyalty_rework`。
-- **武器附魔**：`enable_spellblade`、`spellblade_magic_percent_per_level`(0.08)、`enable_beheading`、`beheading_head_chance_per_level`(0.10)、`enable_execution`、`execution_threshold`(0.15)、`enable_lifesteal`、`lifesteal_percent_per_level`(0.08)、`enable_quick_strike`、`quick_strike_bonus_per_level`(0.10)、`enable_surprise`、`surprise_chance_per_level`(0.10)。
-- **弓弩与箭矢**：`multishot_spread_degrees`(10)、`enable_multishot_all_hit`、`enable_potion_arrow_full_damage`、`bow_inaccuracy`(1.0)、`enable_arrow_velocity`、`arrow_velocity_bonus_per_level`(0.10)、`enable_quick_draw`、`quick_draw_seconds_per_level`(0.10)、`enable_instinctive_release`、`enable_phantom_arrow`、`phantom_arrow_chance_per_level`(0.10)、`enable_endless_quiver`。
-- **生存与治疗**：`enable_life_shield`、`life_shield_percent_per_level`(0.20)、`enable_health_boost`、`health_boost_per_level`(1.0)、`enable_dead_mans_heart`、`dead_mans_heart_health_bonus`(0.5)、`dead_mans_heart_healing_penalty`(0.5)、`enable_soul_grace`、`soul_grace_cooldown_seconds`(180)、`enable_calamity`、`enable_nimble_steps`、`nimble_steps_chance_per_level`(0.05)。
-- **战斗状态**：`enable_deaths_blessing`、`deaths_blessing_damage_taken_bonus`(0.20)、`deaths_blessing_damage_bonus_per_percent`(0.01)、`deaths_blessing_resist_per_percent`(0.005)、`enable_revenge`、`revenge_bonus_base`(0.05)、`revenge_bonus_per_level`(0.10)。
-- **防御与耐久**：`enable_sturdy`、`sturdy_coefficient`(0.05)、`sturdy_coefficient_step`(0.02)、`enable_undying_grace`、`undying_grace_damage_reduction`(1.0)、`enable_life_mending`、`life_mending_durability_per_level`(1.0)。
-- **食物与采集**：`enable_quick_eat`、`quick_eat_reduction_per_level`(0.25)、`enable_big_stomach`、`big_stomach_bonus_per_level`(4.0)、`enable_auto_smelt`、`enable_scholar`、`scholar_bonus_per_level`(0.10)。
-- **粒子与特效**（后 9 项为客户端作用域）：`enable_death_particle`、`arrow_particle`(0)、`arrow_particle_long_distance`(关)、`arrow_particle_distance`(**128**)、`melee_particle`(0)、`melee_sweep_particle`(0)、`melee_particle_effect`(**1** 标准)、`surprise_particle`(**2** 火焰)、`death_particle`(**12** 烟花)、`nimble_steps_sound`(**3** 幻术师镜影)。
+管理员恢复默认会重置该实例的规则、本地偏好和两个文件专用项。图形页的恢复操作只覆盖当前可编辑的项目。
 
 ## 实现方式
 
@@ -379,7 +380,7 @@ gradlew build
 6. 自动熔炼：矿石→锭、沙子→玻璃、黏土块→砖、与精准采集不能共存、潜行时恢复普通掉落。
 7. 速射动画与满蓄力时间一致；本能释放可连续自动射击；疾矢飞得更快。
 8. 斩首各生物出对应头颅、杀玩家出头带皮肤、末影龙无效、概率随等级 10/20/30%。
-9. 79 项配置在 9 个分类间切换、每组一屏可见、单项/全部重置有效、命令 `/se status` 按组输出；档位项（粒子、效果强度、闪避音效）是滑块，拖动松手才写盘。
+9. 通过真实模组入口打开配置页，核对六个分类、窄屏抽屉、搜索定位、单项和全量恢复、应用后重启读回，以及远程联机的服务端只读和本地偏好写盘。
 10. 弩：可附合并生效力量/无限/火矢/冲击；附魔台/铁砧可同时给"无限 + 经验修补"；穿刺对泡水/淋雨生物生效、水里乘船无效。
 11. 生命护盾：4 件生命提升 V（最大生命 40）+ 生命护盾 V 时，黄心正好 **20 颗**（不再多出半颗）。
 12. 忠诚：投掷后本体仍在物品栏、假三叉戟飞回时只消失、快捷栏出现投掷冷却；冷却结束后（或把三叉戟扔到 64 格外、投掷后立刻死亡重生）应立即能再投；连续投掷 20 次背包里始终只有一把；冷却期间左键近战正常；关闭开关后恢复原版。

@@ -99,8 +99,11 @@ public class SummyEnchantmentClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(ConfigSync.CHANNEL, (client, handler, buffer, responseSender) -> {
 			String json = buffer.readString();
 			client.execute(() -> {
-				SummyEnchantmentConfig.applyRemote(json);
-				usingServerConfig = true;
+				// 集成服务端与客户端共享运行时配置，只接收远程服务器的快照。
+				if (client.getServer() == null) {
+					SummyEnchantmentConfig.applyRemote(json);
+					usingServerConfig = true;
+				}
 			});
 		});
 
