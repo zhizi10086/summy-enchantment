@@ -89,3 +89,8 @@ SE 当前未复制或打包上述模组的源码、语言文本或材质。若�
 - 2026-11-16 兼容收口：Fabric 完整自检 44/0；Forge 完整自检 46/0；Forge 与 Celestial/Apotheosis/Majrusz 同装的外部矩阵 49/0。Fabric 玩家属性改为构造期追加，混合吸收池与真实随机附魔结果均通过。
 - 同一轮 Spears 1.4.7 与 1.5.0 专项均为 9 项、失败 0 项；Forge KubeJS 自检通过服务端 API、客户端隔离和七类事件检查。
 - 客户端自检使用 `SeDevCheckWorld`，不会在普通存档运行；Forge 与 Fabric 的正式发布产物均排除开发自检包。
+
+## 1.4.5-rc.1 联动核验
+
+- 带 Clumps 的客户端核心自检，Fabric 70/0，Forge 72/0。经验球合并后先修补装备，再对剩余经验结算一次经验学者。
+- Forge 47.4.29 与 Allurement 4.0.0、Stardust Enchantments 5.4.4 同装，核对 39／40／41 级铁砧边界及单次扣费。Forge 的 SR 2.0.2、SRA 0.1.4 组合通过投矛换手用例。

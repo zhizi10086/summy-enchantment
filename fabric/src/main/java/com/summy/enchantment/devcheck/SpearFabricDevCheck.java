@@ -8,6 +8,7 @@ import com.summy.enchantment.compat.SpearCompat;
 import com.summy.enchantment.registry.ModEnchantments;
 import com.summy.enchantment.registry.ModStatusEffects;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.enchantment.Enchantments;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EquipmentSlot;
@@ -58,6 +59,13 @@ public final class SpearFabricDevCheck {
 			effects.addEnchantment(ModEnchantments.LIFESTEAL, 3);
 			return checkSettlement(player, effects);
 		}
+		if (step == 200) {
+			player.clearStatusEffects();
+			ItemStack effects = newSpear();
+			effects.addEnchantment(ModEnchantments.SPELLBLADE, 5);
+			effects.addEnchantment(ModEnchantments.LIFESTEAL, 3);
+			return checkKnockbackOnly(player, effects);
+		}
 		if (step == 220) {
 			player.clearStatusEffects();
 			return checkCharge(player, "charge_plain", newSpear(), 25.0F);
@@ -66,6 +74,12 @@ public final class SpearFabricDevCheck {
 			ItemStack sharpness = newSpear();
 			sharpness.addEnchantment(Enchantments.SHARPNESS, 2);
 			return checkCharge(player, "charge_sharp_2", sharpness, 26.5F);
+		}
+		if (step == 270) {
+			ItemStack effects = newSpear();
+			effects.addEnchantment(ModEnchantments.SPELLBLADE, 5);
+			effects.addEnchantment(ModEnchantments.LIFESTEAL, 3);
+			return checkDismountOnly(player, effects);
 		}
 		return SpearDevCheckResult.idle();
 	}
@@ -147,6 +161,62 @@ public final class SpearFabricDevCheck {
 				check("lifesteal", Math.abs(healed - 1.2F) < 0.05F,
 						"healed=" + healed + " expected=1.2")
 		);
+	}
+
+	private static SpearDevCheckResult checkKnockbackOnly(ServerPlayerEntity player, ItemStack spear) {
+		prepareAttack(player, spear);
+		player.setHealth(player.getMaxHealth() - 6.0F);
+		float attackerBefore = player.getHealth();
+		// 制造普通受击冷却。Spears 的目标筛选会直接跳过标为无敌的实体。
+		target.damage(player.getServerWorld().getDamageSources().generic(), 30.0F);
+		target.setVelocity(Vec3d.ZERO);
+		float targetBefore = target.getHealth();
+		var resistance = target.getAttributeInstance(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE);
+		double originalResistance = resistance.getBaseValue();
+		resistance.setBaseValue(0.0D);
+		try {
+			boolean hit = ((SpearItem) spear.getItem()).stab(player, EquipmentSlot.MAINHAND);
+			float lost = targetBefore - target.getHealth();
+			float healed = player.getHealth() - attackerBefore;
+			double speedSquared = target.getVelocity().horizontalLengthSquared();
+			return check("settlement_knockback_only", speedSquared > 0.0D && lost == 0.0F && healed == 0.0F,
+					"hit=" + hit + " speedSquared=" + speedSquared + " lost=" + lost + " healed=" + healed);
+		} finally {
+			resistance.setBaseValue(originalResistance);
+		}
+	}
+
+	private static SpearDevCheckResult checkDismountOnly(ServerPlayerEntity player, ItemStack spear) {
+		prepareAttack(player, spear);
+		ArmorStandEntity mount = new ArmorStandEntity(player.getServerWorld(), player.getX() + 4.0D, player.getY(), player.getZ() + 3.0D);
+		mount.setPosition(player.getX() + 4.0D, player.getY(), player.getZ() + 3.0D);
+		player.getServerWorld().spawnEntity(mount);
+		// 让坐骑与玩家同速，伤害条件因相对速度为零而不成立。
+		mount.prevX = mount.getX();
+		mount.prevY = mount.getY();
+		mount.prevZ = mount.getZ() - 1.0D;
+		boolean mounted = target.startRiding(mount, true);
+		target.setPosition(player.getX(), player.getY(), player.getZ() + 3.0D);
+		player.setHealth(player.getMaxHealth() - 6.0F);
+		float attackerBefore = player.getHealth();
+		float targetBefore = target.getHealth();
+		((MovementFixer) player).setMovement(player.getRotationVector());
+		player.setCurrentHand(Hand.MAIN_HAND);
+		try {
+			((SpearItem) spear.getItem()).usageTick(player.getServerWorld(), player, spear, 71950);
+			boolean dismounted = mounted && !target.hasVehicle();
+			float lost = targetBefore - target.getHealth();
+			float healed = player.getHealth() - attackerBefore;
+			double speedSquared = target.getVelocity().horizontalLengthSquared();
+			return check("settlement_dismount_only",
+					dismounted && speedSquared == 0.0D && lost == 0.0F && healed == 0.0F,
+					"mounted=" + mounted + " dismounted=" + dismounted + " speedSquared=" + speedSquared
+							+ " lost=" + lost + " healed=" + healed);
+		} finally {
+			player.clearActiveItem();
+			((MovementFixer) player).setMovement(Vec3d.ZERO);
+			mount.discard();
+		}
 	}
 
 	private static SpearDevCheckResult checkCharge(ServerPlayerEntity player, String label,

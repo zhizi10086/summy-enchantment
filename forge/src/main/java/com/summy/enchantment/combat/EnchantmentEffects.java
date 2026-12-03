@@ -34,6 +34,7 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -82,10 +83,6 @@ public final class EnchantmentEffects {
 	private static final UUID DEAD_MANS_HEART_MODIFIER_ID = UUID.fromString("9b7e5c31-4a2d-4f80-b3c6-8d1e2f304a03");
 	/** 复仇窗口：玩家 UUID → 窗口结束的世界 tick */
 	private static final Map<UUID, Long> REVENGE_WINDOW = new ConcurrentHashMap<>();
-	/** 灵魂加护冷却：玩家 UUID → 可再次触发的世界 tick */
-	private static final Map<UUID, Long> SOUL_GRACE_COOLDOWN = new ConcurrentHashMap<>();
-	/** 灵魂加护复活后的恶咒抑制窗口：玩家 UUID → 抑制结束的世界 tick */
-	private static final Map<UUID, Long> SOUL_GRACE_CALAMITY_SUPPRESSION = new ConcurrentHashMap<>();
 	/** 斩杀的伤害类型 id（用于专属死亡信息） */
 	private static final ResourceLocation EXECUTION_DAMAGE_ID = SummyEnchantment.id("execution");
 	/** 生命护盾记账缓存：每个实体上一次"预期的吸收总量" */
@@ -664,7 +661,8 @@ public final class EnchantmentEffects {
 	/** 幻影箭：本次射击是否额外射出一支箭 */
 	public static boolean rollPhantomArrow(ItemStack weapon) {
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (!config.enablePhantomArrow || ModEnchantments.PHANTOM_ARROW == null) {
+		if (!config.enablePhantomArrow || ModEnchantments.PHANTOM_ARROW == null
+				|| (weapon.getItem() instanceof CrossbowItem && !config.enableCrossbowCompat)) {
 			return false;
 		}
 		int level = levelOf(weapon, ModEnchantments.PHANTOM_ARROW);
@@ -1190,16 +1188,8 @@ public final class EnchantmentEffects {
 
 	/** 灵魂加护复活后的 40 tick 内，恶咒不执行压血。 */
 	public static boolean isCalamitySuppressed(LivingEntity entity) {
-		UUID id = entity.getUUID();
-		Long until = SOUL_GRACE_CALAMITY_SUPPRESSION.get(id);
-		if (until == null) {
-			return false;
-		}
-		if (entity.level().getGameTime() >= until) {
-			SOUL_GRACE_CALAMITY_SUPPRESSION.remove(id);
-			return false;
-		}
-		return true;
+		return entity.level() instanceof ServerLevel world && SoulGraceState.get(world.getServer().overworld())
+				.isSuppressed(entity.getUUID(), world.getServer().overworld().getGameTime());
 	}
 
 	// ==================== 穿刺（基岩版判定） ====================
@@ -1567,19 +1557,20 @@ public final class EnchantmentEffects {
 	 */
 	public static boolean trySoulGrace(LivingEntity entity) {
 		SummyEnchantmentConfig config = SummyEnchantmentConfig.get();
-		if (!config.enableSoulGrace || ModEnchantments.SOUL_GRACE == null) {
+		if (!config.enableSoulGrace || ModEnchantments.SOUL_GRACE == null
+				|| !(entity.level() instanceof ServerLevel world)) {
 			return false;
 		}
 		if (chestLevel(entity, ModEnchantments.SOUL_GRACE) <= 0) {
 			return false;
 		}
-		long now = entity.level().getGameTime();
-		Long until = SOUL_GRACE_COOLDOWN.get(entity.getUUID());
-		if (until != null && now < until) {
+		ServerLevel overworld = world.getServer().overworld();
+		long now = overworld.getGameTime();
+		SoulGraceState state = SoulGraceState.get(overworld);
+		if (state.remaining(entity.getUUID(), now) > 0L) {
 			return false;
 		}
-		SOUL_GRACE_COOLDOWN.put(entity.getUUID(), now + (long) config.soulGraceCooldownSeconds * 20L);
-		SOUL_GRACE_CALAMITY_SUPPRESSION.put(entity.getUUID(), now + 40L);
+		state.start(entity.getUUID(), now, (long) config.soulGraceCooldownSeconds * 20L);
 
 		entity.setHealth(entity.getMaxHealth());
 		clearNegativeEffects(entity);
@@ -1606,24 +1597,21 @@ public final class EnchantmentEffects {
 	 * 让"冷却效果"与服务端的冷却计时保持一致（每 20 tick 调一次）。
 	 *
 	 * <p>效果只作显示，所以喝牛奶、{@code /effect clear} 把图标清掉也不会绕过冷却：
-	 * 下一次同步会把剩余时长重新挂上；冷却结束后计时表项也会被清掉。
+	 * 下一次同步会把剩余时长重新挂上。
 	 */
 	public static void syncSoulGraceCooldown(LivingEntity entity) {
-		if (ModStatusEffects.SOUL_GRACE == null || entity.level().isClientSide) {
+		if (ModStatusEffects.SOUL_GRACE == null || !(entity.level() instanceof ServerLevel world)) {
 			return;
 		}
-		Long until = SOUL_GRACE_COOLDOWN.get(entity.getUUID());
-		long now = entity.level().getGameTime();
-		if (until == null || now >= until) {
-			if (until != null) {
-				SOUL_GRACE_COOLDOWN.remove(entity.getUUID());
-			}
+		ServerLevel overworld = world.getServer().overworld();
+		long remainingTicks = SoulGraceState.get(overworld).remaining(entity.getUUID(), overworld.getGameTime());
+		if (remainingTicks == 0L) {
 			if (entity.hasEffect(ModStatusEffects.SOUL_GRACE)) {
 				entity.removeEffect(ModStatusEffects.SOUL_GRACE);
 			}
 			return;
 		}
-		int remaining = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, until - now));
+		int remaining = (int) Math.min(Integer.MAX_VALUE, remainingTicks);
 		MobEffectInstance existing = entity.getEffect(ModStatusEffects.SOUL_GRACE);
 		if (existing != null && Math.abs(existing.getDuration() - remaining) <= 20) {
 			return;
@@ -1637,10 +1625,9 @@ public final class EnchantmentEffects {
 	}
 
 	/** 自检或测试需要重新触发时清掉灵魂加护冷却；普通断线不走这里。 */
-	public static void clearSoulGraceCooldown(UUID playerId) {
-		if (playerId != null) {
-			SOUL_GRACE_COOLDOWN.remove(playerId);
-			SOUL_GRACE_CALAMITY_SUPPRESSION.remove(playerId);
+	public static void clearSoulGraceCooldown(LivingEntity entity) {
+		if (entity.level() instanceof ServerLevel world) {
+			SoulGraceState.get(world.getServer().overworld()).clear(entity.getUUID());
 		}
 	}
 

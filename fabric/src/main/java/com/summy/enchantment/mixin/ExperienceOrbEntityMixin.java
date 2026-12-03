@@ -1,44 +1,26 @@
 package com.summy.enchantment.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.summy.enchantment.combat.EnchantmentEffects;
 import net.minecraft.entity.ExperienceOrbEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyArg;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * 经验学者：只在拾取经验球时加成。
  *
- * <p>注入点是经验球给玩家的那一次 {@code addExperience}，因此铁砧消耗、交易、
- * 熔炉取出经验等其它来源完全不受影响。
+ * <p>只包装球实际给玩家经验的调用，保留经验修补，并避开直接授予的经验。
  */
-@Mixin(ExperienceOrbEntity.class)
+// Clumps 先合并拾取处理器，SE 的配置插件随后接入最终经验发放。
+@Mixin(value = ExperienceOrbEntity.class, priority = 1100)
 public abstract class ExperienceOrbEntityMixin {
-	@Unique
-	private static final ThreadLocal<PlayerEntity> summyEnchantment$currentPlayer = new ThreadLocal<>();
-
-	@Inject(method = "onPlayerCollision(Lnet/minecraft/entity/player/PlayerEntity;)V", at = @At("HEAD"))
-	private void summyEnchantment$capturePlayer(PlayerEntity player, CallbackInfo ci) {
-		summyEnchantment$currentPlayer.set(player);
-	}
-
-	@Inject(method = "onPlayerCollision(Lnet/minecraft/entity/player/PlayerEntity;)V", at = @At("RETURN"))
-	private void summyEnchantment$clearPlayer(PlayerEntity player, CallbackInfo ci) {
-		summyEnchantment$currentPlayer.remove();
-	}
-
-	/** 经验球给玩家的经验按头盔上的经验学者放大 */
-	@ModifyArg(
+	@WrapOperation(
 			method = "onPlayerCollision(Lnet/minecraft/entity/player/PlayerEntity;)V",
-			at = @At(value = "INVOKE", target = "Lnet/minecraft/entity/player/PlayerEntity;addExperience(I)V"),
-			index = 0
+			at = @At(value = "INVOKE", target = "Lnet/minecraft/entity/player/PlayerEntity;addExperience(I)V")
 	)
-	private int summyEnchantment$scholarBonus(int amount) {
-		PlayerEntity player = summyEnchantment$currentPlayer.get();
-		return player == null ? amount : EnchantmentEffects.scholarBonus(player, amount);
+	private void summyEnchantment$grantScholarExperience(PlayerEntity player, int amount, Operation<Void> original) {
+		original.call(player, EnchantmentEffects.scholarBonus(player, amount));
 	}
 }

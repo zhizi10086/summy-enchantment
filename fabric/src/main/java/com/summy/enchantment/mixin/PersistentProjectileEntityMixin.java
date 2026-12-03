@@ -219,8 +219,8 @@ public abstract class PersistentProjectileEntityMixin implements ArrowParticleCa
 		ExtraHit.DragonHit dragonHit = ExtraHit.forDragonPart(target, source, extraHit);
 		boolean hit = dragonHit == null ? original.call(target, source, adjusted)
 				: dragonHit.run(() -> original.call(target, source, adjusted));
-		if (hit && target instanceof LivingEntity) {
-			// 命中生物后才加层（先算伤害再加层），并清掉连续落空计数
+		// 龙分部用父龙生命的实际扣减判断，普通生物仍按原命中规则结算。
+		if (dragonHit == null ? hit && target instanceof LivingEntity : dragonHit.lostHealth()) {
 			ArrowTraits.recordHit(self, target);
 		}
 		if (!self.getWorld().isClient) {

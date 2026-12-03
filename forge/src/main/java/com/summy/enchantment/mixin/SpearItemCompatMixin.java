@@ -45,12 +45,14 @@ public abstract class SpearItemCompatMixin {
 		SpearCompat.PierceAdjustment adjustment = SpearCompat.adjustPierceDamage(
 				attacker, spear, target, damage, true);
 		// 接口调用：接收者也算一个参数，必须一起传回原方法
+		SpearCompat.PrimaryDamage primaryDamage = SpearCompat.PrimaryDamage.capture(target, dealDamage);
 		boolean hit = original.call(
 				spearUser, slot, target, adjustment.parameter(), dealDamage, knockback, dismount);
+		boolean landed = primaryDamage.landed();
 		if (dealDamage) {
-			SpearCompat.settleHit(attacker, spear, target, damage, adjustment, hit, "spearStab");
+			SpearCompat.settleHit(attacker, spear, target, damage, adjustment, landed, "spearStab");
 		}
-		if (hit && dealDamage) {
+		if (landed) {
 			// 近战粒子：左键刺击与普通近战同一套档位（右键充能刺击不生成）
 			MeleeParticles.spawnOnHit(attacker, target);
 		}
@@ -80,10 +82,12 @@ public abstract class SpearItemCompatMixin {
 		ItemStack spear = user.getItemBySlot(slot);
 		SpearCompat.PierceAdjustment adjustment = SpearCompat.adjustPierceDamage(
 				user, spear, target, damage, false);
+		SpearCompat.PrimaryDamage primaryDamage = SpearCompat.PrimaryDamage.capture(target, dealDamage);
 		boolean hit = original.call(
 				spearUser, slot, target, adjustment.parameter(), dealDamage, knockback, dismount);
+		boolean landed = primaryDamage.landed();
 		if (dealDamage) {
-			SpearCompat.settleHit(user, spear, target, damage, adjustment, hit, "spearCharge");
+			SpearCompat.settleHit(user, spear, target, damage, adjustment, landed, "spearCharge");
 		}
 		return hit;
 	}

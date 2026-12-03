@@ -21,6 +21,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ExperienceOrb;
@@ -145,7 +146,11 @@ public final class EnchantmentForgeDevCheck {
 				case 24 -> checkExtraArrowFailureIsNotRetried(player);
 				case 25 -> checkDragonParts(player);
 				case 26 -> checkRevengeWindowCleanup(player);
-				case 28 -> checkCrossbowMultishotSpread(player);
+				case 27 -> checkScholarPickup(player);
+				case 28 -> {
+					checkCrossbowMultishotSpread(player);
+					checkChargedPhantomCrossbow(player);
+				}
 				case 30 -> checkCompatibilityFixtures(player);
 				case 40 -> checkLifeShield(player);
 				case 50 -> checkMobStrengthToggle(player);
@@ -290,6 +295,79 @@ public final class EnchantmentForgeDevCheck {
 		level.getEntitiesOfClass(ExperienceOrb.class, probe, entity -> true).forEach(ExperienceOrb::discard);
 	}
 
+
+	private static void checkScholarPickup(ServerPlayer player) {
+		var config = com.summy.enchantment.config.SummyEnchantmentConfig.get();
+		boolean wasEnabled = config.enableScholar;
+		var oldBonus = config.scholarBonusPerLevel;
+		int oldLevel = player.experienceLevel;
+		int oldTotal = player.totalExperience;
+		float oldProgress = player.experienceProgress;
+		int oldDelay = player.takeXpDelay;
+		ItemStack oldHelmet = player.getItemBySlot(EquipmentSlot.HEAD);
+		ItemStack oldWeapon = player.getItemBySlot(EquipmentSlot.MAINHAND);
+		try {
+			config.enableScholar = true;
+			config.scholarBonusPerLevel = 0.5F;
+			player.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
+			player.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+			int plain = collectScholarOrb(player, 16);
+			check("经验球未佩戴经验学者时原额发放", plain == 16, "xp=" + plain);
+
+			player.setItemSlot(EquipmentSlot.HEAD, enchanted(Items.IRON_HELMET, ModEnchantments.SCHOLAR, 1));
+			int boosted = collectScholarOrb(player, 16);
+			check("经验学者只加成一次", boosted == 24, "xp=" + boosted);
+
+			ItemStack mending = enchanted(Items.IRON_SWORD, Enchantments.MENDING, 1);
+			mending.setDamageValue(12);
+			player.setItemSlot(EquipmentSlot.MAINHAND, mending);
+			int repaired = collectScholarOrb(player, 16);
+			check("经验学者只加成修补后的经验余额",
+					mending.getDamageValue() == 0 && repaired == 15, "damage=" + mending.getDamageValue() + " xp=" + repaired);
+
+			if (isLoaded("clumps")) {
+				// 走原版发放入口，让 Clumps 合并两个不同面额的经验球。
+				mending.setDamageValue(8);
+				int beforeMerged = player.totalExperience;
+				var world = player.serverLevel();
+				var position = player.position().add(0.0D, 12.0D, 0.0D);
+				var area = AABB.ofSize(position, 1.0D, 1.0D, 1.0D);
+				ExperienceOrb.award(world, position, 7);
+				ExperienceOrb.award(world, position, 3);
+				var orbs = world.getEntitiesOfClass(ExperienceOrb.class, area, orb -> true);
+				player.takeXpDelay = 0;
+				orbs.forEach(orb -> orb.playerTouch(player));
+				orbs.forEach(ExperienceOrb::discard);
+				int granted = player.totalExperience - beforeMerged;
+				check("Clumps 合并经验球只加成修补后的余额",
+				        orbs.size() == 1 && mending.getDamageValue() == 0 && granted == 9,
+				        "orbs=" + orbs.size() + " damage=" + mending.getDamageValue() + " xp=" + granted);
+			}
+
+			int before = player.totalExperience;
+			player.giveExperiencePoints(16);
+			int direct = player.totalExperience - before;
+			check("直接发放经验不受经验学者影响", direct == 16, "xp=" + direct);
+		} finally {
+			player.setItemSlot(EquipmentSlot.HEAD, oldHelmet);
+			player.setItemSlot(EquipmentSlot.MAINHAND, oldWeapon);
+			player.experienceLevel = oldLevel;
+			player.totalExperience = oldTotal;
+			player.experienceProgress = oldProgress;
+			player.takeXpDelay = oldDelay;
+			config.enableScholar = wasEnabled;
+			config.scholarBonusPerLevel = oldBonus;
+		}
+	}
+
+	private static int collectScholarOrb(ServerPlayer player, int amount) {
+		player.takeXpDelay = 0;
+		int before = player.totalExperience;
+		var orb = new ExperienceOrb(player.serverLevel(), player.getX(), player.getY(), player.getZ(), amount);
+		orb.playerTouch(player);
+		return player.totalExperience - before;
+	}
+
 	private static void checkDragonParts(ServerPlayer player) {
 		ServerLevel world = player.serverLevel();
 		EnderDragon dragon = EntityType.ENDER_DRAGON.create(world);
@@ -343,11 +421,29 @@ public final class EnchantmentForgeDevCheck {
 					Math.abs(before - dragon.getHealth() - 2.0F) < 0.001F,
 					"damage=" + (before - dragon.getHealth()));
 
+
+			ArrowTraits.clearPlayer(player);
+			dragon.invulnerableTime = 0;
+			before = dragon.getHealth();
+			boolean headLanded = hitWithDeathEyeArrow(world, player, dragon.head);
+			dragon.invulnerableTime = 0;
+			boolean neckLanded = hitWithDeathEyeArrow(world, player, neck);
+			check("死亡之眼按龙头和颈部的实际扣血累计两层",
+					headLanded && neckLanded && dragon.getHealth() < before
+							&& ArrowTraits.stacks(player.getUUID()) == 2,
+					"healthLost=" + (before - dragon.getHealth()) + " stacks=" + ArrowTraits.stacks(player.getUUID()));
+
 			dragon.getPhaseManager().setPhase(EnderDragonPhase.SITTING_SCANNING);
 			before = dragon.getHealth();
 			hitDragonWithExtraArrow(world, player, dragon.head);
 			check("末影龙停栖仍免疫额外箭", dragon.getHealth() == before,
 					"damage=" + (before - dragon.getHealth()));
+
+			boolean immuneLanded = hitWithDeathEyeArrow(world, player, dragon.head);
+			check("死亡之眼未将停栖免疫判为命中",
+					!immuneLanded && dragon.getHealth() == before && ArrowTraits.stacks(player.getUUID()) == 2,
+					"landed=" + immuneLanded + " stacks=" + ArrowTraits.stacks(player.getUUID()));
+			ArrowTraits.clearPlayer(player);
 
 			dragon.getPhaseManager().setPhase(EnderDragonPhase.DYING);
 			magic = EnchantmentEffects.applySpellbladeReport(player, spellblade, dragon.head, 12.0F);
@@ -369,6 +465,21 @@ public final class EnchantmentForgeDevCheck {
 			}
 		};
 		arrow.discard();
+	}
+
+	private static boolean hitWithDeathEyeArrow(ServerLevel world, ServerPlayer player, Entity target) {
+		Arrow arrow = new Arrow(EntityType.ARROW, world) {
+			{
+				setOwner(player);
+				setDeltaMovement(1.0D, 0.0D, 0.0D);
+				ArrowTraits.markDeathEye(this, player);
+				onHitEntity(new EntityHitResult(target));
+			}
+		};
+		boolean landed = ArrowTraits.hitLiving(arrow.getId());
+		arrow.discard();
+		ArrowTraits.forget(arrow.getId());
+		return landed;
 	}
 
 	private static void checkExtraArrowFailureIsNotRetried(ServerPlayer player) {
@@ -462,14 +573,73 @@ public final class EnchantmentForgeDevCheck {
 		}
 	}
 
+	private static void checkChargedPhantomCrossbow(ServerPlayer player) {
+		var config = SummyEnchantmentConfig.get();
+		boolean oldCompat = config.enableCrossbowCompat;
+		boolean oldPhantom = config.enablePhantomArrow;
+		float oldChance = config.phantomArrowChancePerLevel;
+		ItemStack oldHand = player.getMainHandItem();
+		ItemStack oldOffhand = player.getOffhandItem();
+		boolean oldCreative = player.getAbilities().instabuild;
+		var level = player.serverLevel();
+		var crossbowItem = (CrossbowItem) Items.CROSSBOW;
+		try {
+			config.enablePhantomArrow = true;
+			config.phantomArrowChancePerLevel = 1.0F;
+			player.getAbilities().instabuild = false;
+			player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+			ItemStack oldCrossbow = new ItemStack(Items.CROSSBOW);
+			oldCrossbow.enchant(ModEnchantments.PHANTOM_ARROW, 1);
+			ItemStack oldInfiniteCrossbow = oldCrossbow.copy();
+			oldInfiniteCrossbow.enchant(Enchantments.INFINITY_ARROWS, 1);
+			for (boolean enabled : new boolean[] {true, false, true}) {
+				config.enableCrossbowCompat = enabled;
+				var arrows = shootTestCrossbow(player, level, oldCrossbow.copy(), 1);
+				check("互通开关控制已装填的幻影箭弩", arrows.size() == (enabled ? 2 : 1),
+						"enabled=" + enabled + " arrows=" + arrows.size());
+
+				discardTestArrows(level, player);
+				ItemStack emptyCrossbow = oldInfiniteCrossbow.copy();
+				player.setItemInHand(InteractionHand.MAIN_HAND, emptyCrossbow);
+				crossbowItem.use(level, player, InteractionHand.MAIN_HAND);
+				boolean started = player.isUsingItem();
+				if (started) {
+					crossbowItem.releaseUsing(emptyCrossbow, level, player, 0);
+					player.stopUsingItem();
+				}
+				boolean charged = CrossbowItem.isCharged(emptyCrossbow);
+				crossbowItem.use(level, player, InteractionHand.MAIN_HAND);
+				int fired = level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(3.0D),
+						arrow -> arrow.getOwner() == player).size();
+				check("互通开关控制背包无箭时的无限幻影弩",
+						started == enabled && charged == enabled && fired == (enabled ? 2 : 0),
+						"enabled=" + enabled + " started=" + started + " charged=" + charged + " arrows=" + fired);
+			}
+		} finally {
+			discardTestArrows(level, player);
+			player.stopUsingItem();
+			player.setItemInHand(InteractionHand.MAIN_HAND, oldHand);
+			player.setItemInHand(InteractionHand.OFF_HAND, oldOffhand);
+			player.getAbilities().instabuild = oldCreative;
+			config.enableCrossbowCompat = oldCompat;
+			config.enablePhantomArrow = oldPhantom;
+			config.phantomArrowChancePerLevel = oldChance;
+		}
+	}
+
 	private static List<AbstractArrow> shootTestCrossbow(ServerPlayer player, ServerLevel level) {
-		discardTestArrows(level, player);
 		ItemStack crossbow = new ItemStack(Items.CROSSBOW);
 		crossbow.enchant(Enchantments.MULTISHOT, 1);
+		return shootTestCrossbow(player, level, crossbow, 3);
+	}
+
+	private static List<AbstractArrow> shootTestCrossbow(ServerPlayer player, ServerLevel level,
+			ItemStack crossbow, int count) {
+		discardTestArrows(level, player);
 		CompoundTag nbt = crossbow.getOrCreateTag();
 		nbt.putBoolean("Charged", true);
 		ListTag projectiles = new ListTag();
-		for (int i = 0; i < 3; i++) {
+		for (int i = 0; i < count; i++) {
 			projectiles.add(new ItemStack(Items.ARROW).save(new CompoundTag()));
 		}
 		nbt.put("ChargedProjectiles", projectiles);
@@ -926,6 +1096,8 @@ public final class EnchantmentForgeDevCheck {
 					"attribute=" + zombie.getAttributeValue(Attributes.ATTACK_DAMAGE)
 							+ " multiplier=" + CombatFormulas.strengthMultiplier(zombie));
 
+			checkBeeStrengthDamage(player);
+
 			zombie.removeAllEffects();
 			zombie.addEffect(new MobEffectInstance(ModStatusEffects.STRENGTH, 200, 1, true, false, false));
 			var converted = zombie.getEffect(MobEffects.DAMAGE_BOOST);
@@ -955,6 +1127,41 @@ public final class EnchantmentForgeDevCheck {
 			zombie.discard();
 			mobStrengthVictim = null;
 			throw throwable;
+		}
+	}
+
+	private static void checkBeeStrengthDamage(ServerPlayer player) {
+		var config = SummyEnchantmentConfig.get();
+		var bee = java.util.Objects.requireNonNull(EntityType.BEE.create(player.serverLevel()));
+		var target = spawnTarget(player, 100.0F, 100.0F);
+		float before = target.getHealth();
+		try {
+			bee.doHurtTarget(target);
+			float base = before - target.getHealth();
+
+			config.applyStrengthToMobs = false;
+			target.invulnerableTime = 0;
+			target.setHealth(before);
+			bee.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, 200, 0));
+			bee.doHurtTarget(target);
+			float vanilla = before - target.getHealth();
+
+			config.applyStrengthToMobs = true;
+			target.invulnerableTime = 0;
+			target.setHealth(before);
+			bee.removeEffect(MobEffects.DAMAGE_BOOST);
+			bee.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, 200, 0));
+			bee.doHurtTarget(target);
+			float plus = before - target.getHealth();
+
+			check("蜜蜂蜇刺：原版力量生效，力量 Plus 按配置只乘一次",
+					base > 0.0F && vanilla > base
+							&& Math.abs(plus - base * CombatFormulas.strengthMultiplier(bee)) < 0.001F
+							&& bee.hasEffect(MobEffects.DAMAGE_BOOST),
+					"base=" + base + " vanilla=" + vanilla + " plus=" + plus);
+		} finally {
+			bee.discard();
+			target.discard();
 		}
 	}
 
@@ -993,7 +1200,7 @@ public final class EnchantmentForgeDevCheck {
 		ItemStack chest = enchanted(Items.IRON_CHESTPLATE, ModEnchantments.SOUL_GRACE, 1);
 		chest.enchant(ModEnchantments.CALAMITY, 1);
 		soulGraceVictim.setItemSlot(EquipmentSlot.CHEST, chest);
-		EnchantmentEffects.clearSoulGraceCooldown(soulGraceVictim.getUUID());
+		EnchantmentEffects.clearSoulGraceCooldown(soulGraceVictim);
 		soulGraceVictim.addEffect(new MobEffectInstance(MobEffects.POISON, 200, 0));
 		soulGraceVictim.invulnerableTime = 0;
 		boolean damaged = soulGraceVictim.hurt(
@@ -1029,7 +1236,7 @@ public final class EnchantmentForgeDevCheck {
 						&& Math.abs(soulGraceVictim.getHealth() - 1.0F) < 0.01F,
 				"suppressed=" + EnchantmentEffects.isCalamitySuppressed(soulGraceVictim)
 						+ " health=" + soulGraceVictim.getHealth());
-		EnchantmentEffects.clearSoulGraceCooldown(soulGraceVictim.getUUID());
+		EnchantmentEffects.clearSoulGraceCooldown(soulGraceVictim);
 		soulGraceVictim.discard();
 		soulGraceVictim = null;
 	}

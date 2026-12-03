@@ -6,7 +6,9 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
@@ -25,11 +27,12 @@ import org.spongepowered.asm.mixin.injection.At;
  * handler 的第一个参数同理必须是 {@code Entity}。
  *
  * <p>注：Fabric 的 dev 环境（Yarn 名）里装不了 SR（只有 Forge jar），所以本兼容只在 Kilt 实例验证。
- *
- * <p>SR 投掷后本体不消耗（只扣耐久），所以命中时主手仍是那把长矛，复仇的武器判定照常通过。
  */
 @Mixin(targets = "com.summy.reliquary.entity.ThrownSpear")
 public abstract class SummyReliquaryThrownSpearMixin {
+	@Shadow(remap = false)
+	public abstract ItemStack getDisplayStack();
+
 	@WrapOperation(
 			method = "method_7454(Lnet/minecraft/class_3966;)V",
 			// Kilt 重映射后的 intermediary 名，不是 Yarn 名：不能再让它去查映射表
@@ -49,8 +52,10 @@ public abstract class SummyReliquaryThrownSpearMixin {
 			return original.call(target, source, amount);
 		}
 		float adjusted = amount * SummyReliquaryCompat.meleeMultiplier(player);
+		// SR 保存的是出手时的武器。换手、耐久消耗或空手都不改变这次结算。
+		ItemStack weapon = this.getDisplayStack();
 		boolean hit = original.call(target, source, adjusted);
-		SummyReliquaryCompat.settleHit("thrownSpear", player, player.getMainHandStack(), target, source,
+		SummyReliquaryCompat.settleHit("thrownSpear", player, weapon, target, source,
 				amount, adjusted, hit, true, true, true);
 		return hit;
 	}

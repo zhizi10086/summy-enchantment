@@ -11,9 +11,11 @@ import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.enchantment.EnchantmentHelper;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.projectile.PersistentProjectileEntity;
 import net.minecraft.item.CrossbowItem;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -105,6 +107,16 @@ public abstract class CrossbowItemMixin {
 			return projectile.copy();
 		}
 		return original.call(projectile, amount);
+	}
+
+	/** 右键蓄力时也允许无限或无尽箭袋提供普通箭。 */
+	@WrapOperation(method = "use", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/entity/player/PlayerEntity;getProjectileType(Lnet/minecraft/item/ItemStack;)Lnet/minecraft/item/ItemStack;"))
+	private ItemStack summyEnchantment$emptyAmmoOnUse(PlayerEntity shooter, ItemStack crossbow,
+			Operation<ItemStack> original) {
+		ItemStack ammo = original.call(shooter, crossbow);
+		return ammo.isEmpty() && EnchantmentEffects.allowsEmptyAmmoCrossbow(crossbow)
+				? new ItemStack(Items.ARROW) : ammo;
 	}
 
 	/** 无弹药兜底：无限/无尽箭袋在弩上也能无箭射出普通箭（与弓一致） */

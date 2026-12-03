@@ -1,28 +1,26 @@
 package com.summy.enchantment.mixin;
 
-import com.summy.enchantment.config.SummyEnchantmentConfig;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.summy.enchantment.combat.ExperienceMath;
+import com.summy.enchantment.config.SummyEnchantmentConfig;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Constant;
-import org.spongepowered.asm.mixin.injection.ModifyConstant;
 
 /**
  * 铁砧界面：移除"过于昂贵"提示。
  *
- * <p>成本字段现在承载的是经验点数（通常大于 40），所以客户端这段
- * {@code cost >= 40} 的判定必须一并失效，否则每次都会显示 Too Expensive。
+ * <p>点数费用沿用原版的结果栏和可取出状态，跳过以等级费用为前提的过贵提示。
  */
 @Mixin(AnvilScreen.class)
 public abstract class AnvilScreenMixin {
-	// 官方映射里 Yarn 的 drawForeground = renderLabels
-	@ModifyConstant(method = "renderLabels", constant = @Constant(intValue = 40))
-	private int summyEnchantment$removeTooExpensive(int original) {
-		return SummyEnchantmentConfig.get().enableAnvilXpCost ? Integer.MAX_VALUE : original;
+	@ModifyExpressionValue(method = "renderLabels", at = @At(value = "FIELD",
+			target = "Lnet/minecraft/world/entity/player/Abilities;instabuild:Z"))
+	private boolean summyEnchantment$skipLevelWarning(boolean creative) {
+		return creative || SummyEnchantmentConfig.get().enableAnvilXpCost;
 	}
 
 	/** 成本改成"等级 / 点数"共同显示（服务端存的是点数，这里反推等级） */

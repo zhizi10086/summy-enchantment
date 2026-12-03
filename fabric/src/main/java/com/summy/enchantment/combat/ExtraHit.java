@@ -65,6 +65,7 @@ public final class ExtraHit {
 		private final DamageSource source;
 		private final boolean bypassCooldown;
 		private boolean landed;
+		private boolean lostHealth;
 
 		private DragonHit(EnderDragonPart part, DamageSource source, boolean bypassCooldown) {
 			this.part = part;
@@ -102,13 +103,18 @@ public final class ExtraHit {
 			return this.landed;
 		}
 
+		public boolean lostHealth() {
+			return this.lostHealth;
+		}
+
 		/** 父龙在其原版伤害结算中实际失去生命或吸收，才算这段附击落地。 */
 		public void measureDamage(Runnable damage) {
 			EnderDragonEntity dragon = this.part.owner;
 			float health = dragon.getHealth();
 			float absorption = dragon.getAbsorptionAmount();
 			damage.run();
-			this.landed = dragon.getHealth() < health || dragon.getAbsorptionAmount() < absorption;
+			this.lostHealth = dragon.getHealth() < health;
+			this.landed = this.lostHealth || dragon.getAbsorptionAmount() < absorption;
 		}
 	}
 }
