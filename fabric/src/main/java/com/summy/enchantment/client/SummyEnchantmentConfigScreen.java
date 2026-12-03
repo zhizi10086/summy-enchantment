@@ -23,12 +23,17 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 
+import org.lwjgl.glfw.GLFW;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** SE 原生配置页。编辑值在应用前只保留在当前页面。 */
 @Environment(EnvType.CLIENT)
@@ -45,6 +50,8 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 	private static final int ERROR = 0xFFFFAAAC;
 	private static final int MARGIN = 8;
 	private static final int CONTROL_HEIGHT = 20;
+	private static final Pattern INTEGER_INPUT = Pattern.compile("-?[0-9]*");
+	private static final Pattern DECIMAL_INPUT = Pattern.compile("-?[0-9]*(?:\\.[0-9]{0,2})?");
 	private static final String PREFIX = "text.summy_enchantment.config.";
 
 	private final Screen parent;
@@ -72,6 +79,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 	private ThemedButton apply;
 	private ThemedButton discard;
 	private ThemedButton resetAll;
+	private Dropdown dropdown;
 
 	public SummyEnchantmentConfigScreen(Screen parent) {
 		super(tr("title"));
@@ -110,6 +118,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 	}
 
 	private void rebuildContent() {
+		closeDropdown(false);
 		for (ClickableWidget widget : content) {
 			if (getFocused() == widget) setFocused(null);
 			remove(widget);
@@ -260,26 +269,31 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		int controlX = resetX - controlWidth - 6;
 		int controlY = y + (stacked ? 17 : 2);
 		ClickableWidget control;
-		if (option.kind() == Option.Kind.BOOLEAN || option.kind() == Option.Kind.ENUM) {
+		if (option.kind() == Option.Kind.ENUM) {
+			ThemedButton trigger = button(controlX, controlY, controlWidth, valueLabel(option),
+					b -> openDropdown(option, (ThemedButton) b), true);
+			trigger.dropdownIndicator = true;
+			control = trigger;
+		} else if (option.kind() == Option.Kind.BOOLEAN) {
 			control = button(controlX, controlY, controlWidth, valueLabel(option), b -> {
-				double value = currentValue(option);
-				double next = option.kind() == Option.Kind.BOOLEAN ? 1 - value
-						: value >= option.max() ? option.min() : value + 1;
-				stage(option, formatNumber(next), next);
+				double next = 1 - currentValue(option);
+				stage(option, formatNumber(option, next), next);
 				b.setMessage(valueLabel(option));
 			}, false);
 		} else {
 			TextFieldWidget editor = new TextFieldWidget(textRenderer, controlX, controlY, controlWidth, CONTROL_HEIGHT, label(option));
 			editor.setMaxLength(20);
-			editor.setText(drafts.containsKey(option) ? drafts.get(option).text() : formatNumber(currentValue(option)));
-			editor.setChangedListener(input -> stage(option, input, numericValue(option, input)));
+			Pattern inputPattern = option.kind() == Option.Kind.INTEGER ? INTEGER_INPUT : DECIMAL_INPUT;
+			editor.setTextPredicate(input -> inputPattern.matcher(input).matches());
+			editor.setText(drafts.containsKey(option) ? drafts.get(option).text() : formatNumber(option, currentValue(option)));
+			editor.setChangedListener(input -> stageNumber(option, input));
 			control = editor;
 		}
 		control.active = editable(option);
 		control.setTooltip(Tooltip.of(details(option)));
 		addContent(control);
 		ThemedButton reset = button(resetX, controlY, resetWidth, tr("reset_one"), b -> {
-			stage(option, formatNumber(option.defaultValue()), option.defaultValue());
+			stage(option, formatNumber(option, option.defaultValue()), option.defaultValue());
 			selected = option;
 			rebuildContent();
 		}, false);
@@ -289,7 +303,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 
 	private void stage(Option option, String input, Double value) {
 		if (!editable(option)) return;
-		if (value != null && same(value, option.get(SummyEnchantmentConfig.get()))) {
+		if (value != null && same(option, value, option.get(SummyEnchantmentConfig.get()))) {
 			drafts.remove(option);
 		} else {
 			drafts.put(option, new Draft(input, value));
@@ -305,8 +319,8 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 			if (confirmed) {
 				drafts.clear();
 				for (Option option : Option.values()) {
-					if (editable(option) && !same(option.get(SummyEnchantmentConfig.get()), option.defaultValue())) {
-						drafts.put(option, new Draft(formatNumber(option.defaultValue()), option.defaultValue()));
+					if (editable(option) && !same(option, option.get(SummyEnchantmentConfig.get()), option.defaultValue())) {
+						drafts.put(option, new Draft(formatNumber(option, option.defaultValue()), option.defaultValue()));
 					}
 				}
 				notice = null;
@@ -380,7 +394,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 	}
 
 	private boolean atDefault(Option option) {
-		return !invalid(option) && same(currentValue(option), option.defaultValue());
+		return !invalid(option) && same(option, currentValue(option), option.defaultValue());
 	}
 
 	private boolean invalid(Option option) {
@@ -392,12 +406,21 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		return draft != null && draft.value() != null ? draft.value() : option.get(SummyEnchantmentConfig.get());
 	}
 
-	private static Double numericValue(Option option, String text) {
+	private void stageNumber(Option option, String input) {
+		Double value = numericValue(option, input);
+		double saved = option.get(SummyEnchantmentConfig.get());
+		if (value != null && value.equals(numericValue(option, formatNumber(option, saved)))) {
+			// 输入回界面原值时，保留旧配置在文件中的精度。
+			value = saved;
+		}
+		stage(option, input, value);
+	}
+
+	private static Double numericValue(Option option, String input) {
 		try {
-			double value = Double.parseDouble(text);
-			if (!Double.isFinite(value) || value < option.min() || value > option.max()) return null;
-			if (option.kind() == Option.Kind.INTEGER && value != Math.rint(value)) return null;
-			return value;
+			BigDecimal number = new BigDecimal(input);
+			double value = (percentInput(option) ? number.movePointLeft(2) : number).doubleValue();
+			return value < option.min() || value > option.max() ? null : value;
 		} catch (NumberFormatException ignored) {
 			return null;
 		}
@@ -429,6 +452,10 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double x, double y, double vertical) {
+		if (dropdown != null) {
+			if (vertical != 0) dropdown.scroll(vertical < 0 ? 1 : -1);
+			return true;
+		}
 		if (x >= panelX && y >= listTop && y < listBottom && vertical != 0) {
 			int next = Math.max(0, Math.min(first + (vertical < 0 ? 1 : -1), total - visible));
 			if (next != first) {
@@ -442,6 +469,18 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(double x, double y, int mouseButton) {
+		if (dropdown != null) {
+			if (mouseButton == 0) {
+				for (ThemedButton choice : dropdown.choices) {
+					if (choice.isMouseOver(x, y)) {
+						choice.onPress();
+						return true;
+					}
+				}
+				closeDropdown(true);
+			}
+			return true;
+		}
 		if (x >= panelX && x <= panelX + panelWidth && mouseButton == 0) {
 			for (SettingRow row : rows) {
 				if (y >= row.y() && y < row.y() + rowHeight - 2) {
@@ -451,12 +490,47 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 			}
 		}
 		boolean handled = super.mouseClicked(x, y, mouseButton);
-		if (client.currentScreen == this && getFocused() != null && !children().contains(getFocused())) {
+		if (dropdown != null) {
+			// 原版点击结束时会把焦点交还给触发按钮，再交给列表的当前项。
+			dropdown.focusVisibleChoice();
+		} else if (client.currentScreen == this && getFocused() != null && !children().contains(getFocused())) {
 			// 点击切换目录时，原版会把焦点交给已经被移除的结果按钮。
 			setFocused(null);
 			focusSelectedSetting();
 		}
 		return handled;
+	}
+
+	@Override
+	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+		if (dropdown == null) return super.keyPressed(keyCode, scanCode, modifiers);
+		switch (keyCode) {
+			case GLFW.GLFW_KEY_ESCAPE -> closeDropdown(true);
+			case GLFW.GLFW_KEY_UP -> dropdown.move(-1);
+			case GLFW.GLFW_KEY_DOWN -> dropdown.move(1);
+			case GLFW.GLFW_KEY_HOME -> dropdown.focus(dropdown.min);
+			case GLFW.GLFW_KEY_END -> dropdown.focus(dropdown.max);
+			case GLFW.GLFW_KEY_TAB -> dropdown.move((modifiers & GLFW.GLFW_MOD_SHIFT) == 0 ? 1 : -1);
+			case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER, GLFW.GLFW_KEY_SPACE -> dropdown.choose(dropdown.focused);
+		}
+		return true;
+	}
+
+	private void openDropdown(Option option, ThemedButton trigger) {
+		selected = option;
+		dropdown = new Dropdown(option, trigger);
+		dropdown.focus((int) currentValue(option));
+	}
+
+	private void closeDropdown(boolean restoreFocus) {
+		if (dropdown == null) return;
+		ThemedButton trigger = dropdown.trigger;
+		dropdown.clearChoices();
+		dropdown = null;
+		if (restoreFocus) {
+			setFocused(trigger);
+			trigger.setFocused(true);
+		}
 	}
 
 	@Override
@@ -500,8 +574,17 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		}
 		if (total > visible) drawScrollbar(graphics);
 		drawFooter(graphics);
-		super.render(graphics, mouseX, mouseY, delta);
-		if (hovered != null) drawDetails(graphics, hovered.option(), mouseX, mouseY);
+		if (dropdown != null) {
+			super.render(graphics, -1, -1, delta);
+			// 原版文本框的文字自带 Z 偏移，弹出层在其上方绘制。
+			graphics.getMatrices().push();
+			graphics.getMatrices().translate(0, 0, 400);
+			dropdown.render(graphics, mouseX, mouseY, delta);
+			graphics.getMatrices().pop();
+		} else {
+			super.render(graphics, mouseX, mouseY, delta);
+			if (hovered != null) drawDetails(graphics, hovered.option(), mouseX, mouseY);
+		}
 	}
 
 	private void drawScrollbar(DrawContext graphics) {
@@ -534,7 +617,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 				.append("\n").append(tr(option.clientOnly() ? "client_scope" : "server_scope"))
 				.append("\n").append(option.key());
 		if (option.kind() == Option.Kind.DOUBLE || option.kind() == Option.Kind.INTEGER) {
-			text.append("\n").append(tr("range", formatNumber(option.min()), formatNumber(option.max())));
+			text.append("\n").append(tr("range", displayedValue(option, option.min()), displayedValue(option, option.max())));
 		}
 		if (drafts.containsKey(option)) text.append("\n").append(tr("pending_one"));
 		return text;
@@ -549,7 +632,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 			return Text.translatable(value >= 0.5 ? "text.summy_enchantment.value.on"
 					: "text.summy_enchantment.value.off");
 		}
-		if (option.kind() != Option.Kind.ENUM) return Text.literal(formatNumber(value));
+		if (option.kind() != Option.Kind.ENUM) return Text.literal(formatNumber(option, value) + (percentInput(option) ? "%" : ""));
 		int index = (int) value;
 		if (option == Option.MELEE_PARTICLE_EFFECT) return Text.translatable(MeleeParticleLevels.nameKey(index));
 		if (option == Option.NIMBLE_STEPS_SOUND) return Text.translatable(DodgeSoundStyle.nameKey(index));
@@ -557,6 +640,7 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 	}
 
 	private static String unitKey(Option option) {
+		if (percentInput(option)) return "percent";
 		String key = option.key();
 		if (key.contains("_seconds")) return "seconds";
 		if (key.endsWith("_per_tick")) return "per_tick";
@@ -568,12 +652,25 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 		return null;
 	}
 
-	private static String formatNumber(double value) {
-		return java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+	private static boolean percentInput(Option option) {
+		return option == Option.DEATHS_BLESSING_DAMAGE_BONUS_PER_PERCENT
+				|| option == Option.DEATHS_BLESSING_RESIST_PER_PERCENT;
 	}
 
-	private static boolean same(double first, double second) {
-		return first == second;
+	private static boolean storedAsFloat(Option option) {
+		// 电刃半径是唯一以 double 保存的小数项，其余按 float 的有效数字显示和比较。
+		return option.kind() == Option.Kind.DOUBLE && option != Option.ELECTRIC_BLADE_RADIUS;
+	}
+
+	private static String formatNumber(Option option, double value) {
+		BigDecimal number = storedAsFloat(option) ? new BigDecimal(Float.toString((float) value))
+				: BigDecimal.valueOf(value);
+		if (percentInput(option)) number = number.movePointRight(2);
+		return number.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+	}
+
+	private static boolean same(Option option, double first, double second) {
+		return storedAsFloat(option) ? (float) first == (float) second : first == second;
 	}
 
 	private void drawClipped(DrawContext graphics, Text text, int x, int y, int max, int color) {
@@ -618,10 +715,110 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 	private record SettingRow(Option option, ClickableWidget control, ThemedButton reset, int y, int labelRight) {
 	}
 
+	/** 使用原生按钮承载选项，弹出期间由列表独占输入。 */
+	private final class Dropdown {
+		private final Option option;
+		private final ThemedButton trigger;
+		private final List<ThemedButton> choices = new ArrayList<>();
+		private final int min;
+		private final int max;
+		private final int x;
+		private final int y;
+		private final int popupWidth;
+		private final int capacity;
+		private int firstChoice;
+		private int focused;
+
+		private Dropdown(Option option, ThemedButton trigger) {
+			this.option = option;
+			this.trigger = trigger;
+			min = (int) option.min();
+			max = (int) option.max();
+			int widest = trigger.getWidth();
+			for (int value = min; value <= max; value++) {
+				widest = Math.max(widest, textRenderer.getWidth(displayedValue(option, value)) + 12);
+			}
+			popupWidth = Math.min(widest + 6, width - 2 * MARGIN);
+			x = Math.max(MARGIN, trigger.getX() + trigger.getWidth() - popupWidth);
+			int below = trigger.getY() + CONTROL_HEIGHT + 2;
+			int belowSpace = listBottom - below - 1;
+			int aboveSpace = trigger.getY() - listTop - 2;
+			boolean opensBelow = belowSpace >= (max - min + 1) * CONTROL_HEIGHT || belowSpace >= aboveSpace;
+			capacity = Math.max(1, Math.min(max - min + 1, (opensBelow ? belowSpace : aboveSpace) / CONTROL_HEIGHT));
+			y = opensBelow ? below : trigger.getY() - 2 - capacity * CONTROL_HEIGHT;
+			firstChoice = min;
+		}
+
+		private void focus(int value) {
+			focused = Math.max(min, Math.min(max, value));
+			firstChoice = Math.max(focused - capacity + 1, Math.min(firstChoice, focused));
+			rebuildChoices();
+		}
+
+		private void move(int direction) {
+			focus(focused + direction);
+		}
+
+		private void scroll(int direction) {
+			int next = Math.max(min, Math.min(max - capacity + 1, firstChoice + direction));
+			if (next == firstChoice) return;
+			firstChoice = next;
+			focused = Math.max(firstChoice, Math.min(firstChoice + capacity - 1, focused));
+			rebuildChoices();
+		}
+
+		private void rebuildChoices() {
+			clearChoices();
+			int current = (int) currentValue(option);
+			for (int i = 0; i < capacity; i++) {
+				int value = firstChoice + i;
+				ThemedButton choice = button(x + 1, y + i * CONTROL_HEIGHT, popupWidth - 7,
+						displayedValue(option, value), b -> choose(value), true);
+				choice.highlight = value == current;
+				choices.add(addSelectableChild(choice));
+			}
+			focusVisibleChoice();
+		}
+
+		private void focusVisibleChoice() {
+			ThemedButton choice = choices.get(focused - firstChoice);
+			setFocused(choice);
+			choice.setFocused(true);
+		}
+
+		private void clearChoices() {
+			for (ThemedButton choice : choices) {
+				if (getFocused() == choice) setFocused(null);
+				remove(choice);
+			}
+			choices.clear();
+		}
+
+		private void choose(int value) {
+			stage(option, formatNumber(option, value), (double) value);
+			trigger.setMessage(valueLabel(option));
+			closeDropdown(true);
+		}
+
+		private void render(DrawContext graphics, int mouseX, int mouseY, float delta) {
+			int popupHeight = capacity * CONTROL_HEIGHT;
+			graphics.fill(x, y - 1, x + popupWidth, y + popupHeight + 1, EDGE);
+			graphics.fill(x + 1, y, x + popupWidth - 1, y + popupHeight, PANEL);
+			for (ThemedButton choice : choices) choice.render(graphics, mouseX, mouseY, delta);
+			int count = max - min + 1;
+			if (capacity < count) {
+				int thumb = Math.max(5, popupHeight * capacity / count);
+				int top = y + (popupHeight - thumb) * (firstChoice - min) / (count - capacity);
+				graphics.fill(x + popupWidth - 4, top, x + popupWidth - 2, top + thumb, FOCUS);
+			}
+		}
+	}
+
 	private final class ThemedButton extends ButtonWidget {
 		private final boolean left;
 		private boolean highlight;
 		private boolean primary;
+		private boolean dropdownIndicator;
 		private ItemStack icon = ItemStack.EMPTY;
 
 		private ThemedButton(int x, int y, int width, Text text, PressAction action, boolean left) {
@@ -642,6 +839,14 @@ public final class SummyEnchantmentConfigScreen extends Screen {
 			int padding = icon.isEmpty() ? 5 : 23;
 			if (!icon.isEmpty()) graphics.drawItem(icon, x + 3, y + 2);
 			int measured = Math.min(textRenderer.getWidth(getMessage()), getWidth() - padding - 5);
+			if (dropdownIndicator) {
+				drawClipped(graphics, getMessage(), x + padding, y + 6, getWidth() - padding - 13, color);
+				int arrowX = x + getWidth() - 10;
+				graphics.fill(arrowX, y + 8, arrowX + 5, y + 9, color);
+				graphics.fill(arrowX + 1, y + 9, arrowX + 4, y + 10, color);
+				graphics.fill(arrowX + 2, y + 10, arrowX + 3, y + 11, color);
+				return;
+			}
 			int offset = left ? padding : Math.max(padding, (getWidth() - measured) / 2);
 			drawClipped(graphics, getMessage(), x + offset, y + 6, getWidth() - offset - 4, color);
 		}
