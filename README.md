@@ -1,8 +1,6 @@
 # Summy Enchantment
 
-[更新日志](CHANGELOG.md) · [发布流程](docs/release-process.md) · [1.4.3-fix+1.21.1 Release 说明](docs/releases/1.4.3-fix+1.21.1.md) · [许可证](LICENSE) · [第三方构建依赖](THIRD_PARTY_NOTICES.md)
-
-当前分支候选见 [1.4.5-rc.2+1.21.1](docs/releases/1.4.5-rc.2+1.21.1.md)。
+[更新日志](CHANGELOG.md) · [发布流程](docs/release-process.md) · [1.4.5+1.21.1 Release 说明](docs/releases/1.4.5+1.21.1.md) · [许可证](LICENSE) · [第三方构建依赖](THIRD_PARTY_NOTICES.md)
 
 Minecraft **1.21.1** 的附魔与机制改造模组：重做锋利与力量、铁砧改为消耗经验点数，
 新增 32 个附魔（含锋利Plus）、含 99 项设置的六类配置页与可自定义的粒子特效。可选兼容矛
@@ -13,8 +11,8 @@ Mojang 官方映射。核心附魔和玩法在两端提供。
 
 | 目录 | 平台 | 版本 |
 | --- | --- | --- |
-| [`fabric/`](fabric/README.md) | Fabric Loader 0.20.1 + Fabric API 0.116.18+1.21.1 | `1.4.3-fix+1.21.1` |
-| [`forge/`](forge/README.md) | NeoForge 21.1.265 | `1.4.3-fix+1.21.1-neoforge` |
+| [`fabric/`](fabric/README.md) | Fabric Loader 0.20.1 + Fabric API 0.116.18+1.21.1 | `1.4.5+1.21.1` |
+| [`forge/`](forge/README.md) | NeoForge 21.1.265 | `1.4.5+1.21.1-neoforge` |
 
 ## 兼容
 
@@ -22,7 +20,7 @@ Mojang 官方映射。核心附魔和玩法在两端提供。
 - Fabric 可选联动包括 Backported Spears 和 Mod Menu。
 - Backported Spears、SR、SRA、BAT、Rhino 和 KubeJS 都不会打包进 SE JAR。
 - Fabric 需要 Fabric API；NeoForge 无额外必需前置。
-- 客户端与服务端必须使用相同 SE 版本，网络协议为 9。
+- 常规联机建议客户端与服务端使用相同 SE 版本。与 1.4.4 混连时使用兼容粒子效果，网络协议为 9。
 
 ## 构建
 

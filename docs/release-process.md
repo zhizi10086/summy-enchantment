@@ -24,8 +24,12 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\verify-release.ps1 `
-  -FabricJar 'fabric\build\libs\summy-enchantment-1.4.3-fix+1.21.1.jar' `
-  -ForgeJar 'forge\build\libs\summy-enchantment-1.4.3-fix+1.21.1-neoforge.jar'
+  -FabricJar 'fabric\build\libs\summy-enchantment-1.4.5+1.21.1.jar' `
+  -ForgeJar 'forge\build\libs\summy-enchantment-1.4.5+1.21.1-neoforge.jar'
 ```
 
-脚本检查版本、图标、许可证、平台兼容入口及包内隔离并输出 SHA-256。核验通过后将两份候选按加载器分别放进统一 `JAR/1.21.1/` 的发布目录，材料放入各自的 `_release-<版本>/`。同名异哈希的旧包先进入冲突归档。发布说明和测试记录使用实际版本与矩阵。两份候选完成审阅后可共用标签 `v1.4.3-fix+1.21.1`。
+脚本检查版本、图标、许可证、平台兼容入口及包内隔离并输出 SHA-256。核验通过后将两份候选按加载器分别放进统一 `JAR/1.21.1/` 的发布目录，材料放入各自的 `_release-<版本>/`。同名异哈希的旧包先进入冲突归档。发布说明和测试记录使用实际版本与矩阵。本机 NeoForge 构建完成后自动同步至指定 PCL2 测试实例。核对实例中唯一启用的 SE 与正式产物的 SHA-256。
+
+## GitHub Release
+
+1.21.1 的 Fabric 与 NeoForge 共用 `v<版本>+1.21.1` 标签，两个正式 JAR 放在同一 Release。正文使用该版本发布材料中的 `更新日志.md`。
