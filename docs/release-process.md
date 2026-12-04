@@ -36,8 +36,8 @@ cd ..\forge
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\verify-release.ps1 `
-  -FabricJar 'fabric\build\libs\summy-enchantment-1.4.3.jar' `
-  -ForgeJar 'forge\build\reobfJarJar\output.jar'
+  -FabricJar 'fabric\build\libs\summy-enchantment-1.4.5.jar' `
+  -ForgeJar 'forge\build\libs\summy-enchantment-1.4.5-forge-all.jar'
 ```
 
 检查项：
@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify-release.ps1 `
 - 不包含 Celestial、Apotheosis、Majrusz 的包路径。
 - 输出 SHA-256 供 Release 和平台版本页使用。
 
-普通构建只写工程目录。校验通过后再按发布文件名归档；目标同名异哈希时先保留旧包到冲突归档。
+Gradle 在工程目录生成产物，本机 Forge 构建完成后自动同步至指定 PCL2 测试实例。核对 `jarJar` 经 `reobfJarJar` 重映射后的产物和实例内唯一启用的 SE 的 SHA-256。正式归档使用本轮核验过的 JAR，目标同名异哈希时先保留旧包到冲突归档。
 
 ## 5. 服务端与部署冒烟
 
@@ -69,23 +69,21 @@ powershell -ExecutionPolicy Bypass -File scripts\verify-release.ps1 `
 
 - 标签：`v<版本>`，例如 `v1.3.10`。
 - 标题：`Summy Enchantment <版本>`。
-- 正文：使用 `docs/releases/<版本>.md`。
+- 正文使用该版本发布材料中的 `更新日志.md`。
 - 资产：Fabric 与 Forge 两个正式 JAR。
 - 发布通道：`Release`，设为 Latest。
 - 发布后核对资产大小、SHA-256、下载链接与正文渲染。
 
 ## 8. 平台上传材料
 
-每个版本在本地 `MC mod/JAR/<Minecraft版本>/summy-enchantment/_release-<版本>/` 归档。
-例如 1.20.1 的 1.4.3 材料位于
-`MC mod/JAR/1.20.1/summy-enchantment/_release-1.4.3/`：
+Fabric 与 Forge 分别归档到 `JAR/1.20.1/summy-enchantment/_release-<版本>/` 和 `JAR/1.20.1/summy-enchantment-forge/_release-<版本>/`。每套材料包含：
 
-- 双加载器正式 JAR
+- 对应加载器的正式 JAR
 - `Release 说明.md`
 - `描述-中文.md` / `description-en.md`
 - `更新日志.md`
 - `元数据填写清单.md`
 - `许可设置总表.md`
-- `发布校验.md`
+- `发布核验.md`
 - `SHA256SUMS.txt`
 - 平台图标
