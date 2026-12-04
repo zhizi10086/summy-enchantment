@@ -14,6 +14,7 @@ import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.network.Connection;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.NetworkDirection;
+import net.minecraftforge.network.NetworkHooks;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 import net.minecraftforge.common.MinecraftForge;
@@ -21,6 +22,8 @@ import net.minecraftforge.event.entity.player.PlayerEvent;
 
 /** 独立可选的自定义粒子通道，服务端只转发描述文本。 */
 public final class CustomParticleSync {
+	private static final ResourceLocation CHANNEL_ID = new ResourceLocation(SummyEnchantment.MOD_ID, "custom_particles");
+	private static final String PROTOCOL = "1";
 	private static Consumer<Arrow> arrowReceiver = payload -> {};
 	private static Consumer<Burst> burstReceiver = payload -> {};
 
@@ -36,10 +39,10 @@ public final class CustomParticleSync {
 	}
 
 	public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
-			.named(new ResourceLocation(SummyEnchantment.MOD_ID, "custom_particles"))
-			.networkProtocolVersion(() -> "1")
-			.clientAcceptedVersions(NetworkRegistry.acceptMissingOr("1"))
-			.serverAcceptedVersions(NetworkRegistry.acceptMissingOr("1")).simpleChannel();
+			.named(CHANNEL_ID)
+			.networkProtocolVersion(() -> PROTOCOL)
+			.clientAcceptedVersions(NetworkRegistry.acceptMissingOr(PROTOCOL))
+			.serverAcceptedVersions(NetworkRegistry.acceptMissingOr(PROTOCOL)).simpleChannel();
 
 	public static void registerServer() {
 		CHANNEL.messageBuilder(Preferences.class, 0, NetworkDirection.PLAY_TO_SERVER)
@@ -61,11 +64,16 @@ public final class CustomParticleSync {
 		}
 	}
 	public static boolean sendPreference(Connection connection, Preferences preference) {
-		if (!CHANNEL.isRemotePresent(connection)) return false;
+		if (!supports(connection)) return false;
 		CHANNEL.sendToServer(preference);
 		return true;
 	}
-	private static boolean supports(ServerPlayer player) { return CHANNEL.isRemotePresent(player.connection.connection); }
+	private static boolean supports(Connection connection) {
+		// 单人世界两端共用同一份模组。远程连接只认可登录时声明的 Forge 协议。
+		if (connection.isMemoryConnection()) return true;
+		var handshake = NetworkHooks.getConnectionData(connection);
+		return handshake != null && PROTOCOL.equals(handshake.getChannels().get(CHANNEL_ID));
+	}
 	private static void send(ServerPlayer player, Arrow payload) { CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), payload); }
 	private static void send(ServerPlayer player, Burst payload) { CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), payload); }
 
@@ -73,7 +81,7 @@ public final class CustomParticleSync {
 	public static void receiveBurst(Burst payload) { burstReceiver.accept(payload); }
 
 	public static void sendArrow(ServerPlayer viewer, AbstractArrow arrow) {
-		if (arrow instanceof ArrowParticleCarrier carrier && supports(viewer)
+		if (arrow instanceof ArrowParticleCarrier carrier && supports(viewer.connection.connection)
 				&& carrier.summyEnchantment$getParticleStyle() == ArrowParticleStyle.CUSTOM.index()) {
 			send(viewer, new Arrow(arrow.getId(), arrow.getUUID(), carrier.summyEnchantment$getCustomParticle()));
 		}
@@ -89,7 +97,7 @@ public final class CustomParticleSync {
 
 	public static boolean sendBurst(ServerPlayer viewer, CustomParticle particle, int fallback,
 			double x, double y, double z, int count, double spreadX, double spreadY, double spreadZ, double speed) {
-		if (!supports(viewer)) return false;
+		if (!supports(viewer.connection.connection)) return false;
 		send(viewer, new Burst(particle, fallback, x, y, z, count, spreadX, spreadY, spreadZ, speed));
 		return true;
 	}

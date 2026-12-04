@@ -7,6 +7,8 @@ import com.summy.enchantment.config.CustomParticle;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.config.SummyEnchantmentConfig.Option;
 import com.summy.enchantment.network.CustomParticleSync;
+import com.summy.enchantment.mixin.ParticleFactoryInvoker;
+import com.summy.enchantment.mixin.ParticleSpriteAccessor;
 import com.summy.enchantment.network.ParticlePreferences;
 import com.summy.enchantment.particle.ArrowParticleCarrier;
 import java.util.ArrayList;
@@ -17,6 +19,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.command.CommandRegistryAccess;
 import net.minecraft.command.argument.ParticleEffectArgumentType;
 import net.minecraft.particle.ParticleEffect;
+import net.minecraft.client.texture.MissingSprite;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.DynamicRegistryManager;
@@ -187,13 +190,19 @@ public final class CustomParticleEffects {
 	}
 
 	public static void spawn(ParticleEffect effect, double x, double y, double z, double vx, double vy, double vz, int channel) {
-		var client = MinecraftClient.getInstance();
+		var engine = MinecraftClient.getInstance().particleManager;
 		try {
-			if (client.particleManager.addParticle(effect, x, y, z, vx, vy, vz) != null) return;
+			var particle = ((ParticleFactoryInvoker) engine).summyEnchantment$createUnqueuedParticle(effect, x, y, z, vx, vy, vz);
+			// 图集在缺图时仍可返回粒子实例，只把贴图可用的实例加入渲染队列。
+			var sprite = particle instanceof ParticleSpriteAccessor textured ? textured.summyEnchantment$getSprite() : null;
+			if (particle != null && (sprite == null || !sprite.getContents().getId().equals(MissingSprite.getMissingSpriteId()))) {
+				engine.addParticle(particle);
+				return;
+			}
 		} catch (RuntimeException exception) {
 			// 粒子工厂缺失或执行失败时，回退到当前通道的默认粒子。
 		}
 		++fallbacks;
-		client.particleManager.addParticle(fallback(channel), x, y, z, vx, vy, vz);
+		engine.addParticle(fallback(channel), x, y, z, vx, vy, vz);
 	}
 }

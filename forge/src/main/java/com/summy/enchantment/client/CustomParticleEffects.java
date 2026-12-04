@@ -7,6 +7,8 @@ import com.summy.enchantment.config.CustomParticle;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
 import com.summy.enchantment.config.SummyEnchantmentConfig.Option;
 import com.summy.enchantment.network.CustomParticleSync;
+import com.summy.enchantment.mixin.ParticleFactoryInvoker;
+import com.summy.enchantment.mixin.ParticleSpriteAccessor;
 import com.summy.enchantment.network.ParticlePreferences;
 import com.summy.enchantment.particle.ArrowParticleCarrier;
 import java.util.ArrayList;
@@ -17,6 +19,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.arguments.ParticleArgument;
 import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.RegistryAccess;
@@ -173,13 +176,19 @@ public final class CustomParticleEffects {
 	}
 
 	public static void spawn(ParticleOptions effect, double x, double y, double z, double vx, double vy, double vz, int channel) {
-		var client = Minecraft.getInstance();
+		var engine = Minecraft.getInstance().particleEngine;
 		try {
-			if (client.particleEngine.createParticle(effect, x, y, z, vx, vy, vz) != null) return;
+			var particle = ((ParticleFactoryInvoker) engine).summyEnchantment$createUnqueuedParticle(effect, x, y, z, vx, vy, vz);
+			// 图集在缺图时仍可返回粒子实例，只把贴图可用的实例加入渲染队列。
+			var sprite = particle instanceof ParticleSpriteAccessor textured ? textured.summyEnchantment$getSprite() : null;
+			if (particle != null && (sprite == null || !sprite.contents().name().equals(MissingTextureAtlasSprite.getLocation()))) {
+				engine.add(particle);
+				return;
+			}
 		} catch (RuntimeException exception) {
 			// 粒子工厂缺失或执行失败时，回退到当前通道的默认粒子。
 		}
 		++fallbacks;
-		client.particleEngine.createParticle(fallback(channel), x, y, z, vx, vy, vz);
+		engine.createParticle(fallback(channel), x, y, z, vx, vy, vz);
 	}
 }
