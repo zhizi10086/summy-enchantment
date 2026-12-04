@@ -30,6 +30,8 @@
     "TridentEntityMixin"
   ],
   "client": [
+    "ParticleFactoryInvoker",
+    "ParticleSpriteAccessor",
     "AnvilScreenMixin",
     "ArrowParticleClientMixin",
     "ArrowEntityParticleClientMixin",

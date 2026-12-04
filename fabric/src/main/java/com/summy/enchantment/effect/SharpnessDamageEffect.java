@@ -7,7 +7,7 @@ import net.minecraft.util.math.random.Random;
 
 /** 让原版附魔伤害结算读取当前锋利 Plus 配置。 */
 public final class SharpnessDamageEffect implements EnchantmentValueEffect {
-	private static final SharpnessDamageEffect INSTANCE = new SharpnessDamageEffect();
+	public static final SharpnessDamageEffect INSTANCE = new SharpnessDamageEffect();
 	public static final MapCodec<SharpnessDamageEffect> CODEC = MapCodec.unit(INSTANCE);
 
 	private SharpnessDamageEffect() {

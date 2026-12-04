@@ -1,15 +1,30 @@
 package com.summy.enchantment.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.summy.enchantment.compat.BowCrossbowCompat;
 import com.summy.enchantment.config.SummyEnchantmentConfig;
+import com.summy.enchantment.effect.SharpnessDamageEffect;
 import com.summy.enchantment.registry.EnchantmentRef;
 import com.summy.enchantment.registry.ModEnchantments;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.enchantment.ConditionalEffect;
+import net.minecraft.world.item.enchantment.EnchantmentEffectComponents;
+import net.minecraft.world.item.enchantment.LevelBasedValue;
+import net.minecraft.world.item.enchantment.effects.AddValue;
+import net.minecraft.world.item.enchantment.effects.EnchantmentValueEffect;
 import net.minecraft.core.Holder;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
@@ -17,6 +32,29 @@ import org.spongepowered.asm.mixin.injection.At;
  */
 @Mixin(Enchantment.class)
 public abstract class EnchantmentMixin {
+	@Unique
+	private static final ConditionalEffect<EnchantmentValueEffect> summyEnchantment$SHARPNESS_DAMAGE_MARKER =
+			new ConditionalEffect<>(new AddValue(LevelBasedValue.constant(0)), Optional.empty());
+	@Unique
+	private static final ConditionalEffect<EnchantmentValueEffect> summyEnchantment$CONFIGURED_SHARPNESS_DAMAGE =
+			new ConditionalEffect<>(SharpnessDamageEffect.INSTANCE, Optional.empty());
+
+	@ModifyExpressionValue(method = "modifyDamageFilteredValue", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/item/enchantment/Enchantment;getEffects(Lnet/minecraft/core/component/DataComponentType;)Ljava/util/List;"))
+	private List<ConditionalEffect<EnchantmentValueEffect>> summyEnchantment$configureSharpnessDamage(
+			List<ConditionalEffect<EnchantmentValueEffect>> original, @Local(argsOnly = true) DataComponentType<?> component,
+			@Local(argsOnly = true) ServerLevel world) {
+		if (component != EnchantmentEffectComponents.DAMAGE) return original;
+		int index = original.indexOf(summyEnchantment$SHARPNESS_DAMAGE_MARKER);
+		if (index < 0 || world.registryAccess().registryOrThrow(Registries.ENCHANTMENT).get(ModEnchantments.SHARPNESS_PLUS.key())
+				!= (Object) this) return original;
+		// 同步定义保留原版编解码器，服务端在同一结算位置替换自带的零值效果。
+		if (original.size() == 1) return List.of(summyEnchantment$CONFIGURED_SHARPNESS_DAMAGE);
+		var effects = new ArrayList<>(original);
+		effects.set(index, summyEnchantment$CONFIGURED_SHARPNESS_DAMAGE);
+		return effects;
+	}
+
 	@ModifyReturnValue(method = "areCompatible", at = @At("RETURN"))
 	private static boolean summyEnchantment$applyPairCompatibility(boolean original,
 			Holder<Enchantment> first, Holder<Enchantment> second) {
